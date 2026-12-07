@@ -20,8 +20,8 @@ android {
         // Provisional: the product name is pending trademark clearance (docs/repository-audit.md §5).
         applicationId = "app.podium"
         // A device test of the updater (D-99) builds a "newer" copy: -Ppodium.versionCode=7 -Ppodium.versionName=0.1.5.1
-        versionCode = providers.gradleProperty("podium.versionCode").orNull?.toInt() ?: 24
-        versionName = providers.gradleProperty("podium.versionName").orNull ?: "2.4"
+        versionCode = providers.gradleProperty("podium.versionCode").orNull?.toInt() ?: 25
+        versionName = providers.gradleProperty("podium.versionName").orNull ?: "2.5"
     }
     buildFeatures {
         buildConfig = true

@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import app.podium.core.common.Outcome
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        updateAlarmLockScreenFlags(isAlarmActive(intent))
         asking = savedInstanceState?.getString(KEY_ASKING)
         graph.localPlayback.connect()
         graph.startListening()
@@ -67,6 +69,15 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
         setContent {
             PodiumApp(graph, onSourceAction = ::perform, onTurnOff = ::turnOff)
+        }
+        // Only show over the lock screen / wake the display while a WakeIQ alarm is actively ringing.
+        lifecycleScope.launch {
+            snapshotFlow { app.podium.clock.ActiveAlarmController.ringingAlarm != null }.collect { ringing ->
+                updateAlarmLockScreenFlags(ringing)
+                if (!ringing) {
+                    intent?.removeExtra("trigger_alarm_id")
+                }
+            }
         }
         // Full screen (D-85): Android's bars hidden while the setting is on; a swipe from the edge
         // shows them for a moment.
@@ -107,9 +118,19 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        updateAlarmLockScreenFlags(isAlarmActive(intent))
         handleDebugIntent(intent, graph)
         applyDebugWindowCommand(intent, this)
         handleIncomingIntent(intent)
+    }
+
+    private fun isAlarmActive(intent: Intent?): Boolean =
+        app.podium.clock.ActiveAlarmController.ringingAlarm != null ||
+            !intent?.getStringExtra("trigger_alarm_id").isNullOrBlank()
+
+    private fun updateAlarmLockScreenFlags(isAlarmRinging: Boolean) {
+        setShowWhenLocked(isAlarmRinging)
+        setTurnScreenOn(isAlarmRinging)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
