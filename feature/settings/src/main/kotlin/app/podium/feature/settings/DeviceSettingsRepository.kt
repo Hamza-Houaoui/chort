@@ -99,6 +99,16 @@ interface DeviceSettingsRepository {
 
     fun setNowPlayingStyle(style: app.podium.core.designsystem.shell.NowPlayingStyle) {}
 
+    /** Winamp 2.x Classic full-screen mode (Main + Equalizer + Playlist stacked). */
+    val winampMode: StateFlow<Boolean> get() = Off
+
+    fun setWinampMode(enabled: Boolean) {}
+
+    /** Selected Winamp .wsz skin ("asset:base-2.91.wsz" or "file:<name>.wsz"). */
+    val winampSkin: StateFlow<String> get() = DefaultWinampSkin
+
+    fun setWinampSkin(skinId: String) {}
+
     /** Interface language (Arabic, English, French, Turkish, Russian, or System Default). */
     val language: StateFlow<AppLanguage> get() = DefaultLang
 
@@ -117,5 +127,6 @@ interface DeviceSettingsRepository {
 private val Off: StateFlow<Boolean> = MutableStateFlow(false)
 private val On: StateFlow<Boolean> = MutableStateFlow(true)
 private val DefaultLang: StateFlow<AppLanguage> = MutableStateFlow(AppLanguage.SYSTEM)
+private val DefaultWinampSkin: StateFlow<String> = MutableStateFlow("asset:base-2.91.wsz")
 private val DefaultNowPlayingStyle: StateFlow<app.podium.core.designsystem.shell.NowPlayingStyle> =
     MutableStateFlow(app.podium.core.designsystem.shell.NowPlayingStyle.MODERN)

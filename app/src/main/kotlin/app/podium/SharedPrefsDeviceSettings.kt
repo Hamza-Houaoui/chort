@@ -287,6 +287,22 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         prefs.edit { putString(KEY_SOUND_EFFECT, effect.name) }
     }
 
+    private val _winampMode = MutableStateFlow(prefs.getBoolean(KEY_WINAMP_MODE, false))
+    override val winampMode: StateFlow<Boolean> = _winampMode.asStateFlow()
+
+    override fun setWinampMode(enabled: Boolean) {
+        _winampMode.value = enabled
+        prefs.edit { putBoolean(KEY_WINAMP_MODE, enabled) }
+    }
+
+    private val _winampSkin = MutableStateFlow(prefs.getString(KEY_WINAMP_SKIN, "asset:base-2.91.wsz") ?: "asset:base-2.91.wsz")
+    override val winampSkin: StateFlow<String> = _winampSkin.asStateFlow()
+
+    override fun setWinampSkin(skinId: String) {
+        _winampSkin.value = skinId
+        prefs.edit { putString(KEY_WINAMP_SKIN, skinId) }
+    }
+
     private companion object {
         const val KEY_LANGUAGE = "language"
         const val KEY_EQ_ON = "equalizer"
@@ -336,6 +352,8 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         const val KEY_SHOW_HEADER_TITLE = "show_header_title"
         const val KEY_SHOW_STATUS_PILL = "show_status_pill"
         const val KEY_NOW_PLAYING_STYLE = "now_playing_style"
+        const val KEY_WINAMP_MODE = "winamp_mode"
+        const val KEY_WINAMP_SKIN = "winamp_skin"
         const val OPAQUE = 0xFF000000.toInt()
 
         inline fun <reified E : Enum<E>> enumOf(name: String?, default: E): E =

@@ -111,6 +111,7 @@ enum class AppearanceLevel(val label: String, val step: Float) {
 enum class BackgroundImageStatus { NONE, READY, UNAVAILABLE }
 
 private enum class AppearanceRow {
+    WinampMode,
     DeviceBody,
     VirtualDisplay,
     Mode,
@@ -131,6 +132,7 @@ fun AppearanceScreen(
     onChortArt: () -> Unit = {},
 ) {
     val appearance by repository.appearance.collectAsStateWithLifecycle()
+    val winampMode by repository.winampMode.collectAsStateWithLifecycle()
     val nowPlayingStyle by repository.nowPlayingStyle.collectAsStateWithLifecycle()
     val hideNowPlayingTray by repository.hideNowPlayingTray.collectAsStateWithLifecycle()
     val immersive by repository.immersive.collectAsStateWithLifecycle()
@@ -142,6 +144,10 @@ fun AppearanceScreen(
     val canvas = PodiumTheme.colors.canvas
     val activate: (Int) -> Unit = { index ->
         when (rows[index]) {
+            AppearanceRow.WinampMode -> {
+                haptics.toggle(on = !winampMode)
+                repository.setWinampMode(!winampMode)
+            }
             AppearanceRow.DeviceBody -> onDeviceBody()
             AppearanceRow.VirtualDisplay -> onVirtualDisplay()
             AppearanceRow.Mode -> onMode()
@@ -183,6 +189,12 @@ fun AppearanceScreen(
         modifier = Modifier.fillMaxSize(),
     ) { row, _, focused ->
         when (row) {
+            AppearanceRow.WinampMode -> MenuRow(
+                "Winamp XP Mode",
+                focused,
+                value = if (winampMode) strings.on else strings.off,
+                showChevron = false,
+            )
             AppearanceRow.DeviceBody -> MenuRow(strings.deviceBody, focused)
             AppearanceRow.VirtualDisplay -> MenuRow(strings.virtualDisplay, focused)
             AppearanceRow.Mode -> MenuRow(strings.appearanceMode, focused)

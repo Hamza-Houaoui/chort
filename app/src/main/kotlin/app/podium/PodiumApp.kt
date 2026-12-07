@@ -1091,6 +1091,7 @@ fun PodiumApp(graph: AppGraph, onSourceAction: (CapabilityAction) -> Unit, onTur
           app.podium.youtube.YouTubeFullscreenOverlay(palette)
           app.podium.gallery.GalleryFullscreenOverlay(graph.galleryRepository)
           app.podium.books.BookFullscreenOverlay(graph.bookRepository)
+          app.podium.winamp.WinampFullScreenOverlay(graph, controller)
           app.podium.clock.WakeIQRingingOverlay(graph, controller)
          }
          }
@@ -1744,6 +1745,7 @@ private fun ScreenContent(
                 onListenTogether = { navigator.push(Dest.ListenTogether) },
                 onVoiceMemos = { navigator.push(Dest.VoiceMemos) },
                 onInsights = { navigator.push(Dest.Insights) },
+                onWinamp = { graph.deviceSettings.setWinampMode(true) },
                 listenTogetherValue = togetherValue,
                 onSourceAction = onSourceAction,
             )
@@ -2270,6 +2272,9 @@ private fun GlobalInput(
                             true
                         } else if (app.podium.books.BookController.isPhoneFullscreen) {
                             app.podium.books.BookController.exitFullscreen()
+                            true
+                        } else if (graph.deviceSettings.winampMode.value) {
+                            graph.deviceSettings.setWinampMode(false)
                             true
                         } else {
                             if (!navigator.pop()) haptics.boundary()
