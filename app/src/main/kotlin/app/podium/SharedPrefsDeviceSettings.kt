@@ -292,7 +292,12 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
 
     override fun setWinampMode(enabled: Boolean) {
         _winampMode.value = enabled
-        prefs.edit { putBoolean(KEY_WINAMP_MODE, enabled) }
+        if (enabled && _foldmanMode.value) {
+            _foldmanMode.value = false
+            prefs.edit { putBoolean(KEY_WINAMP_MODE, true); putBoolean(KEY_FOLDMAN_MODE, false) }
+        } else {
+            prefs.edit { putBoolean(KEY_WINAMP_MODE, enabled) }
+        }
     }
 
     private val _winampSkin = MutableStateFlow(prefs.getString(KEY_WINAMP_SKIN, "asset:base-2.91.wsz") ?: "asset:base-2.91.wsz")
@@ -301,6 +306,43 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
     override fun setWinampSkin(skinId: String) {
         _winampSkin.value = skinId
         prefs.edit { putString(KEY_WINAMP_SKIN, skinId) }
+    }
+
+    private val _foldmanMode = MutableStateFlow(prefs.getBoolean(KEY_FOLDMAN_MODE, false))
+    override val foldmanMode: StateFlow<Boolean> = _foldmanMode.asStateFlow()
+
+    override fun setFoldmanMode(enabled: Boolean) {
+        _foldmanMode.value = enabled
+        if (enabled && _winampMode.value) {
+            _winampMode.value = false
+            prefs.edit { putBoolean(KEY_FOLDMAN_MODE, true); putBoolean(KEY_WINAMP_MODE, false) }
+        } else {
+            prefs.edit { putBoolean(KEY_FOLDMAN_MODE, enabled) }
+        }
+    }
+
+    private val _foldmanFinish = MutableStateFlow(prefs.getString(KEY_FOLDMAN_FINISH, "BLUE_TPS_L2") ?: "BLUE_TPS_L2")
+    override val foldmanFinish: StateFlow<String> = _foldmanFinish.asStateFlow()
+
+    override fun setFoldmanFinish(finishId: String) {
+        _foldmanFinish.value = finishId
+        prefs.edit { putString(KEY_FOLDMAN_FINISH, finishId) }
+    }
+
+    private val _foldmanClicks = MutableStateFlow(prefs.getBoolean(KEY_FOLDMAN_CLICKS, true))
+    override val foldmanClicks: StateFlow<Boolean> = _foldmanClicks.asStateFlow()
+
+    override fun setFoldmanClicks(enabled: Boolean) {
+        _foldmanClicks.value = enabled
+        prefs.edit { putBoolean(KEY_FOLDMAN_CLICKS, enabled) }
+    }
+
+    private val _foldmanHaptics = MutableStateFlow(prefs.getBoolean(KEY_FOLDMAN_HAPTICS, true))
+    override val foldmanHaptics: StateFlow<Boolean> = _foldmanHaptics.asStateFlow()
+
+    override fun setFoldmanHaptics(enabled: Boolean) {
+        _foldmanHaptics.value = enabled
+        prefs.edit { putBoolean(KEY_FOLDMAN_HAPTICS, enabled) }
     }
 
     private companion object {
@@ -354,6 +396,10 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         const val KEY_NOW_PLAYING_STYLE = "now_playing_style"
         const val KEY_WINAMP_MODE = "winamp_mode"
         const val KEY_WINAMP_SKIN = "winamp_skin"
+        const val KEY_FOLDMAN_MODE = "foldman_mode"
+        const val KEY_FOLDMAN_FINISH = "foldman_finish"
+        const val KEY_FOLDMAN_CLICKS = "foldman_clicks"
+        const val KEY_FOLDMAN_HAPTICS = "foldman_haptics"
         const val OPAQUE = 0xFF000000.toInt()
 
         inline fun <reified E : Enum<E>> enumOf(name: String?, default: E): E =

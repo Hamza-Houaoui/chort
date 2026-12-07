@@ -284,6 +284,7 @@ sealed interface Dest {
     /** The display's background colour, in the colour editor. */
     data object DisplayColor : Dest
     data object AppearanceMode : Dest
+    data object RetroModes : Dest
     data object MenuGradientColor : Dest
 
     /** A 0–1 level edited with the Wheel (grain, glitter, background opacity). */
@@ -365,7 +366,7 @@ sealed interface Dest {
 private val fixedDests = listOf(
     Dest.Home, Dest.Music, Dest.CoverFlow, Dest.Albums, Dest.Artists, Dest.Songs, Dest.Favorites, Dest.Playlists, Dest.NowPlaying,
     Dest.UpNext, Dest.Lyrics, Dest.Settings, Dest.Language, Dest.Appearance, Dest.DeviceBody, Dest.VirtualDisplay, Dest.Theme, Dest.Font,
-    Dest.LyricsFont, Dest.LyricsTheme, Dest.Background, Dest.Finish, Dest.CustomColor, Dest.DisplayColor, Dest.AppearanceMode, Dest.MenuGradientColor, Dest.OnlineSources, Dest.OnlineChannel, Dest.Equalizer,
+    Dest.LyricsFont, Dest.LyricsTheme, Dest.Background, Dest.Finish, Dest.CustomColor, Dest.DisplayColor, Dest.AppearanceMode, Dest.RetroModes, Dest.MenuGradientColor, Dest.OnlineSources, Dest.OnlineChannel, Dest.Equalizer,
     Dest.CustomSources, Dest.AddCustomSource, Dest.ListenTogether, Dest.JoinTogetherAddress, Dest.Downloads, Dest.DownloadsCoverFlow,
     Dest.VoiceMemos,
     Dest.Insights,
@@ -529,7 +530,7 @@ private fun headerIconOf(
         Dest.Settings -> HomeMenuIconKind.Settings
         Dest.Language -> HomeMenuIconKind.Language
         is Dest.MusicFolders -> HomeMenuIconKind.Folder
-        Dest.Appearance, Dest.AppearanceMode, Dest.MenuGradientColor, Dest.Finish, Dest.CustomColor, Dest.DisplayColor -> HomeMenuIconKind.Appearance
+        Dest.Appearance, Dest.AppearanceMode, Dest.RetroModes, Dest.MenuGradientColor, Dest.Finish, Dest.CustomColor, Dest.DisplayColor -> HomeMenuIconKind.Appearance
         Dest.DeviceBody, is Dest.Level -> HomeMenuIconKind.Sparkle
         Dest.VirtualDisplay, Dest.Theme, Dest.LyricsTheme -> HomeMenuIconKind.Contrast
         Dest.Font, Dest.LyricsFont -> HomeMenuIconKind.Font
@@ -622,6 +623,7 @@ private fun titleOf(dest: Dest, graph: AppGraph): String {
         Dest.CustomColor -> strings.customColor
         Dest.DisplayColor -> strings.backgroundColor
         Dest.AppearanceMode -> strings.appearanceMode
+        Dest.RetroModes -> "Retro Modes"
         Dest.MenuGradientColor -> strings.menuGradientColor
         is Dest.Level -> when (dest.level) {
             app.podium.feature.settings.AppearanceLevel.Grain -> strings.grain
@@ -1092,6 +1094,7 @@ fun PodiumApp(graph: AppGraph, onSourceAction: (CapabilityAction) -> Unit, onTur
           app.podium.gallery.GalleryFullscreenOverlay(graph.galleryRepository)
           app.podium.books.BookFullscreenOverlay(graph.bookRepository)
           app.podium.winamp.WinampFullScreenOverlay(graph, controller)
+          app.podium.foldman.FoldmanFullScreenOverlay(graph, controller)
           app.podium.clock.WakeIQRingingOverlay(graph, controller)
          }
          }
@@ -1595,6 +1598,7 @@ private fun PreviousColumn(previous: Dest, current: Dest, graph: AppGraph, navig
         Dest.NowPlaying -> snapshot.item?.trackId?.value
         // Settings rows are keyed by their enum names.
         Dest.Appearance -> "Appearance"
+        Dest.RetroModes -> "RetroModes"
         Dest.DeviceBody -> "DeviceBody"
         Dest.VirtualDisplay -> "VirtualDisplay"
         Dest.Theme -> "Theme"
@@ -1745,7 +1749,7 @@ private fun ScreenContent(
                 onListenTogether = { navigator.push(Dest.ListenTogether) },
                 onVoiceMemos = { navigator.push(Dest.VoiceMemos) },
                 onInsights = { navigator.push(Dest.Insights) },
-                onWinamp = { graph.deviceSettings.setWinampMode(true) },
+                onRetroModes = { navigator.push(Dest.RetroModes) },
                 listenTogetherValue = togetherValue,
                 onSourceAction = onSourceAction,
             )
@@ -1976,9 +1980,11 @@ private fun ScreenContent(
             settings,
             onDeviceBody = { navigator.push(Dest.DeviceBody) },
             onVirtualDisplay = { navigator.push(Dest.VirtualDisplay) },
+            onRetroModes = { navigator.push(Dest.RetroModes) },
             onMode = { navigator.push(Dest.AppearanceMode) },
             onChortArt = { podiumSpace?.enter() },
         )
+        Dest.RetroModes -> app.podium.feature.settings.RetroModesScreen(settings)
         Dest.AppearanceMode -> app.podium.feature.settings.AppearanceModeScreen(
             settings,
             onGradientColor = { navigator.push(Dest.MenuGradientColor) },
@@ -2275,6 +2281,9 @@ private fun GlobalInput(
                             true
                         } else if (graph.deviceSettings.winampMode.value) {
                             graph.deviceSettings.setWinampMode(false)
+                            true
+                        } else if (graph.deviceSettings.foldmanMode.value) {
+                            graph.deviceSettings.setFoldmanMode(false)
                             true
                         } else {
                             if (!navigator.pop()) haptics.boundary()

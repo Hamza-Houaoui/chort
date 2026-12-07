@@ -97,8 +97,8 @@ fun HomeScreen(
     onVoiceMemos: (() -> Unit)? = null,
     /** Insights: comprehensive activity report across Music, YT Music, YouTube, SoundCloud, Radio, Podcasts, Quran, Books, and Gallery. */
     onInsights: (() -> Unit)? = null,
-    /** Winamp 2.91 Classic Windows XP full-screen mode. */
-    onWinamp: (() -> Unit)? = null,
+    /** Unified Retro Modes hub: Winamp XP 2.91 & Cassette Walkman / Studio Deck. */
+    onRetroModes: (() -> Unit)? = null,
     /** A source that needs the listener (music access) offers its action first, as in Music. */
     onSourceAction: (CapabilityAction) -> Unit = {},
 ) {
@@ -132,7 +132,7 @@ fun HomeScreen(
             if (onListenTogether != null) add(MenuEntry(strings.listenTogether, MenuPreview.Instrument, onListenTogether, value = listenTogetherValue))
         }
         add(MenuEntry(strings.shuffleSongs, MenuPreview.Carousel(shuffled), onShuffleSongs, chevron = false))
-        if (onWinamp != null) add(MenuEntry("Winamp XP", MenuPreview.Instrument, onWinamp, value = "2.91", chevron = false))
+        if (onRetroModes != null) add(MenuEntry("Retro Modes", MenuPreview.Instrument, onRetroModes))
         if (onInsights != null) add(MenuEntry(strings.insights, MenuPreview.Instrument, onInsights))
         add(MenuEntry(strings.settings, MenuPreview.Instrument, onSettings))
     }

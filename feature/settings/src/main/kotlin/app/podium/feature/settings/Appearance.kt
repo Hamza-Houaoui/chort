@@ -111,7 +111,7 @@ enum class AppearanceLevel(val label: String, val step: Float) {
 enum class BackgroundImageStatus { NONE, READY, UNAVAILABLE }
 
 private enum class AppearanceRow {
-    WinampMode,
+    RetroModes,
     DeviceBody,
     VirtualDisplay,
     Mode,
@@ -128,11 +128,13 @@ fun AppearanceScreen(
     repository: DeviceSettingsRepository,
     onDeviceBody: () -> Unit,
     onVirtualDisplay: () -> Unit,
+    onRetroModes: () -> Unit = {},
     onMode: () -> Unit = {},
     onChortArt: () -> Unit = {},
 ) {
     val appearance by repository.appearance.collectAsStateWithLifecycle()
     val winampMode by repository.winampMode.collectAsStateWithLifecycle()
+    val foldmanMode by repository.foldmanMode.collectAsStateWithLifecycle()
     val nowPlayingStyle by repository.nowPlayingStyle.collectAsStateWithLifecycle()
     val hideNowPlayingTray by repository.hideNowPlayingTray.collectAsStateWithLifecycle()
     val immersive by repository.immersive.collectAsStateWithLifecycle()
@@ -144,10 +146,7 @@ fun AppearanceScreen(
     val canvas = PodiumTheme.colors.canvas
     val activate: (Int) -> Unit = { index ->
         when (rows[index]) {
-            AppearanceRow.WinampMode -> {
-                haptics.toggle(on = !winampMode)
-                repository.setWinampMode(!winampMode)
-            }
+            AppearanceRow.RetroModes -> onRetroModes()
             AppearanceRow.DeviceBody -> onDeviceBody()
             AppearanceRow.VirtualDisplay -> onVirtualDisplay()
             AppearanceRow.Mode -> onMode()
@@ -189,11 +188,14 @@ fun AppearanceScreen(
         modifier = Modifier.fillMaxSize(),
     ) { row, _, focused ->
         when (row) {
-            AppearanceRow.WinampMode -> MenuRow(
-                "Winamp XP Mode",
+            AppearanceRow.RetroModes -> MenuRow(
+                "Retro Modes",
                 focused,
-                value = if (winampMode) strings.on else strings.off,
-                showChevron = false,
+                value = when {
+                    winampMode -> "Winamp XP"
+                    foldmanMode -> "Walkman"
+                    else -> null
+                },
             )
             AppearanceRow.DeviceBody -> MenuRow(strings.deviceBody, focused)
             AppearanceRow.VirtualDisplay -> MenuRow(strings.virtualDisplay, focused)
@@ -782,4 +784,119 @@ private fun lyricsBackgroundChoice(choice: app.podium.core.designsystem.theme.Ly
     app.podium.core.designsystem.theme.LyricsBackground.AUTOMATIC -> "Automatic: turns with each line"
     app.podium.core.designsystem.theme.LyricsBackground.BLACK -> "Always black"
     app.podium.core.designsystem.theme.LyricsBackground.WHITE -> "Always white"
+}
+
+private enum class RetroModeRow { ChortClassic, WinampXp, CassetteWalkman, WalkmanColor, WalkmanClicks, WalkmanHaptics }
+
+private val WalkmanColorChoices = listOf(
+    Triple("BLUE_TPS_L2", "TPS-L2 Blue", Color(0xFF2F6FB5)),
+    Triple("SPORTS_YELLOW", "Sports Yellow", Color(0xFFD9A118)),
+    Triple("MATTE_BLACK_DD", "Matte Black DD", Color(0xFF23252A)),
+    Triple("ANNIVERSARY_RED", "Anniversary Red", Color(0xFFA82828)),
+    Triple("BRUSHED_SILVER", "Brushed Silver", Color(0xFF7D828A)),
+)
+
+/** Unified Retro Modes menu: switch between CHORT Classic, Winamp XP 2.91, and Cassette Walkman / Studio Deck. */
+@Composable
+fun RetroModesScreen(repository: DeviceSettingsRepository) {
+    val winampMode by repository.winampMode.collectAsStateWithLifecycle()
+    val foldmanMode by repository.foldmanMode.collectAsStateWithLifecycle()
+    val finishId by repository.foldmanFinish.collectAsStateWithLifecycle()
+    val clicks by repository.foldmanClicks.collectAsStateWithLifecycle()
+    val hapticsOn by repository.foldmanHaptics.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
+    val haptics = rememberPodiumHaptics()
+    val rows = RetroModeRow.entries
+    val focus = rememberFocusListState("retro-modes")
+
+    val currentColorIdx = WalkmanColorChoices.indexOfFirst { it.first == finishId }.coerceAtLeast(0)
+    val currentColor = WalkmanColorChoices[currentColorIdx]
+
+    val activate: (Int) -> Unit = { index ->
+        when (rows[index]) {
+            RetroModeRow.ChortClassic -> {
+                haptics.confirm()
+                repository.setWinampMode(false)
+                repository.setFoldmanMode(false)
+            }
+            RetroModeRow.WinampXp -> {
+                haptics.confirm()
+                repository.setWinampMode(true)
+            }
+            RetroModeRow.CassetteWalkman -> {
+                haptics.confirm()
+                repository.setFoldmanMode(true)
+            }
+            RetroModeRow.WalkmanColor -> {
+                haptics.confirm()
+                val next = WalkmanColorChoices[(currentColorIdx + 1) % WalkmanColorChoices.size]
+                repository.setFoldmanFinish(next.first)
+            }
+            RetroModeRow.WalkmanClicks -> {
+                haptics.toggle(on = !clicks)
+                repository.setFoldmanClicks(!clicks)
+            }
+            RetroModeRow.WalkmanHaptics -> {
+                haptics.toggle(on = !hapticsOn)
+                repository.setFoldmanHaptics(!hapticsOn)
+            }
+        }
+    }
+    ListInputEffect(focus, onActivate = activate)
+    FocusList(
+        items = rows,
+        state = focus,
+        key = { it },
+        contentPadding = LocalScreenInsets.current.listPadding(),
+        onActivate = activate,
+        preview = { row ->
+            when (row) {
+                RetroModeRow.WalkmanColor, RetroModeRow.CassetteWalkman -> MenuPreview.Swatch(currentColor.third)
+                else -> MenuPreview.Instrument
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) { row, _, focused ->
+        when (row) {
+            RetroModeRow.ChortClassic -> MenuRow(
+                "CHORT Classic",
+                focused,
+                selected = !winampMode && !foldmanMode,
+                showChevron = false,
+            )
+            RetroModeRow.WinampXp -> MenuRow(
+                "Winamp XP",
+                focused,
+                value = "2.91 (.wsz)",
+                selected = winampMode,
+                showChevron = false,
+            )
+            RetroModeRow.CassetteWalkman -> MenuRow(
+                "Cassette Walkman",
+                focused,
+                value = "Deck + VU",
+                selected = foldmanMode,
+                showChevron = false,
+            )
+            RetroModeRow.WalkmanColor -> MenuRow(
+                "Walkman Finish",
+                focused,
+                leadingContent = { Swatch(currentColor.third) },
+                value = currentColor.second,
+                showChevron = false,
+            )
+            RetroModeRow.WalkmanClicks -> MenuRow(
+                "Tape Key Clicks",
+                focused,
+                value = if (clicks) strings.on else strings.off,
+                showChevron = false,
+            )
+            RetroModeRow.WalkmanHaptics -> MenuRow(
+                "Tape Key Haptics",
+                focused,
+                value = if (hapticsOn) strings.on else strings.off,
+                showChevron = false,
+            )
+        }
+    }
 }

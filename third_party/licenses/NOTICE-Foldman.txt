@@ -1,0 +1,14 @@
+Foldman
+Copyright 2026 Devesh Rai
+
+This product includes software developed by Devesh Rai (https://github.com/deveshrai/Foldman),
+licensed under the Apache License, Version 2.0 (see Apache-2.0-ALAC.txt in this directory for the
+full Apache License, Version 2.0 text).
+
+Any redistribution or derivative work must retain this NOTICE file and credit the original
+project, as required by section 4(d) of the Apache License, Version 2.0.
+
+Foldman is not affiliated with, endorsed by, or sponsored by Sony, Apple, Google, or Samsung.
+"Walkman" is a trademark of Sony Group Corporation. Apple Music and MusicKit are trademarks of
+Apple Inc. YouTube Music is a trademark of Google LLC. Galaxy Z Fold is a trademark of Samsung
+Electronics Co., Ltd.

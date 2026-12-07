@@ -109,6 +109,26 @@ interface DeviceSettingsRepository {
 
     fun setWinampSkin(skinId: String) {}
 
+    /** Cassette Walkman / Studio Deck (Foldman) full-screen retro mode. */
+    val foldmanMode: StateFlow<Boolean> get() = Off
+
+    fun setFoldmanMode(enabled: Boolean) {}
+
+    /** Cassette Walkman body finish preset id (BLUE_TPS_L2, SPORTS_YELLOW, MATTE_BLACK_DD, ANNIVERSARY_RED, BRUSHED_SILVER). */
+    val foldmanFinish: StateFlow<String> get() = DefaultFoldmanFinish
+
+    fun setFoldmanFinish(finishId: String) {}
+
+    /** Mechanical key clack/thunk sound synthesis in Cassette Walkman mode. */
+    val foldmanClicks: StateFlow<Boolean> get() = On
+
+    fun setFoldmanClicks(enabled: Boolean) {}
+
+    /** Mechanical key haptic feedback in Cassette Walkman mode. */
+    val foldmanHaptics: StateFlow<Boolean> get() = On
+
+    fun setFoldmanHaptics(enabled: Boolean) {}
+
     /** Interface language (Arabic, English, French, Turkish, Russian, or System Default). */
     val language: StateFlow<AppLanguage> get() = DefaultLang
 
@@ -128,5 +148,6 @@ private val Off: StateFlow<Boolean> = MutableStateFlow(false)
 private val On: StateFlow<Boolean> = MutableStateFlow(true)
 private val DefaultLang: StateFlow<AppLanguage> = MutableStateFlow(AppLanguage.SYSTEM)
 private val DefaultWinampSkin: StateFlow<String> = MutableStateFlow("asset:base-2.91.wsz")
+private val DefaultFoldmanFinish: StateFlow<String> = MutableStateFlow("BLUE_TPS_L2")
 private val DefaultNowPlayingStyle: StateFlow<app.podium.core.designsystem.shell.NowPlayingStyle> =
     MutableStateFlow(app.podium.core.designsystem.shell.NowPlayingStyle.MODERN)
