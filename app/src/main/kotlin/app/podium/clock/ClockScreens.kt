@@ -12,9 +12,12 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +28,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,10 +47,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +73,7 @@ import app.podium.core.designsystem.component.ListInputEffect
 import app.podium.core.designsystem.component.LocalScreenInsets
 import app.podium.core.designsystem.component.MenuRow
 import app.podium.core.designsystem.component.MessageState
+import app.podium.core.designsystem.component.PodiumTextField
 import app.podium.core.designsystem.l10n.LocalAppStrings
 import app.podium.core.designsystem.symbol.PodiumSymbol
 import app.podium.core.designsystem.theme.PodiumTheme
@@ -65,6 +85,7 @@ import app.podium.core.interaction.WheelContext
 import app.podium.core.interaction.rememberFocusListState
 import app.podium.feature.library.LibraryState
 import app.podium.player.api.PlaybackController
+import app.podium.player.api.PlaybackStatus
 import app.podium.quran.AllSurahs
 import app.podium.quran.toPodiumTrack
 import app.podium.radio.RadioCategory
@@ -103,6 +124,10 @@ fun ClockScreen(
         ClockPlace.AddWorldCity -> AddWorldCityScreen(
             repository = repository,
         )
+        ClockPlace.PickWeatherLocation -> PickWeatherLocationScreen(
+            repository = repository,
+            onBack = onBack,
+        )
         ClockPlace.AlarmsList -> AlarmsListScreen(
             repository = repository,
             navigate = navigate,
@@ -111,6 +136,11 @@ fun ClockScreen(
             alarmId = place.alarmId,
             repository = repository,
             navigate = navigate,
+            onBack = onBack,
+        )
+        is ClockPlace.PickRepeatDays -> PickRepeatDaysScreen(
+            alarmId = place.alarmId,
+            repository = repository,
             onBack = onBack,
         )
         is ClockPlace.PickSoundType -> PickSoundTypeScreen(
@@ -201,10 +231,14 @@ private fun WorldClockScreen(
 ) {
     val strings = LocalAppStrings.current
     val cityIds by repository.selectedCityIds.collectAsStateWithLifecycle()
+    val weather by repository.weatherReport.collectAsStateWithLifecycle()
+    val lang = app.podium.core.designsystem.l10n.LocalAppLanguage.current
+    val colors = PodiumTheme.colors
     val insets = LocalScreenInsets.current
     var tick by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(Unit) {
+        launch { repository.refreshWeather() }
         while (true) {
             delay(1000)
             tick = System.currentTimeMillis()
@@ -212,8 +246,10 @@ private fun WorldClockScreen(
     }
 
     val cities = remember(cityIds, tick) { repository.worldCities() }
-    val rows = remember(strings, cities, tick) {
+    val rows = remember(strings, cities, tick, weather.cityName) {
         buildList {
+            val locLabel = if (strings is app.podium.core.designsystem.l10n.ArabicStrings) "📍 موقع الطقس والرادار" else "📍 Weather & Radar Location"
+            add(Triple("__WEATHER_LOC__", locLabel, weather.cityName))
             val addLabel = if (strings is app.podium.core.designsystem.l10n.ArabicStrings) "+ إضافة / إزالة مدن" else "+ Add / Remove Cities"
             val addVal = if (strings is app.podium.core.designsystem.l10n.ArabicStrings) "تخصيص" else "Customize"
             add(Triple("__ADD__", addLabel, addVal))
@@ -226,26 +262,188 @@ private fun WorldClockScreen(
     val focus = rememberFocusListState("world_clock_list")
     val activate: (Int) -> Unit = { idx ->
         val item = rows.getOrNull(idx)
-        if (item?.first == "__ADD__") {
-            navigate(ClockPlace.AddWorldCity)
+        when (item?.first) {
+            "__WEATHER_LOC__" -> navigate(ClockPlace.PickWeatherLocation)
+            "__ADD__" -> navigate(ClockPlace.AddWorldCity)
         }
     }
     ListInputEffect(focus, activate)
 
-    FocusList(
-        items = rows,
-        state = focus,
-        key = { it.first },
-        contentPadding = insets.listPadding(),
-        onActivate = activate,
-        modifier = Modifier.fillMaxSize(),
-    ) { item, _, focused ->
-        MenuRow(
-            label = item.second,
-            focused = focused,
-            value = item.third,
-            showChevron = item.first == "__ADD__",
-        )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = insets.top),
+    ) {
+        // Compact Expressive Weather Card (Humidity, UV, Wind + 24h Diagram) inside World Clock
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.labelPrimary.copy(alpha = 0.06f))
+                .border(1.dp, colors.labelPrimary.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val cityDisplay = if (lang.code == "ar") weather.cityNameArabic else weather.cityName
+                BasicText(
+                    text = "$cityDisplay • ${weather.conditionLabel(lang.code)}",
+                    style = TextStyle(color = colors.labelPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                )
+                BasicText(
+                    text = "${weather.temperatureC}°C  ▲${weather.highC}° ▼${weather.lowC}°",
+                    style = TextStyle(color = colors.labelPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                BasicText("💧 ${weather.humidityPercent}%", style = TextStyle(color = colors.labelSecondary, fontSize = 10.sp))
+                BasicText("☀ UV ${String.format(Locale.US, "%.1f", weather.uvIndex)}", style = TextStyle(color = colors.labelSecondary, fontSize = 10.sp))
+                BasicText("💨 ${weather.windSpeedKmh} km/h", style = TextStyle(color = colors.labelSecondary, fontSize = 10.sp))
+            }
+            if (weather.hourly.size >= 2) {
+                ExpressiveHourlyDiagram(
+                    points = weather.hourly,
+                    lineColor = Color(0xFF38BDF8),
+                    textColor = colors.labelPrimary,
+                    subTextColor = colors.labelSecondary,
+                    ringColor = Color(0xFF0F172A),
+                    modifier = Modifier.fillMaxWidth().height(98.dp),
+                )
+            }
+        }
+
+        FocusList(
+            items = rows,
+            state = focus,
+            key = { it.first },
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = insets.bottom),
+            onActivate = activate,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { item, _, focused ->
+            MenuRow(
+                label = item.second,
+                focused = focused,
+                value = item.third,
+                showChevron = item.first == "__ADD__" || item.first == "__WEATHER_LOC__",
+            )
+        }
+    }
+}
+
+@Composable
+private fun PickWeatherLocationScreen(
+    repository: ClockRepository,
+    onBack: () -> Unit,
+) {
+    val colors = PodiumTheme.colors
+    val insets = LocalScreenInsets.current
+    val scope = rememberCoroutineScope()
+
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<GeoLocationResult>>(emptyList()) }
+    val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+
+    LaunchedEffect(query) {
+        if (query.trim().length < 2) {
+            results = emptyList()
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        delay(350)
+        results = repository.searchWeatherLocations(query)
+        searching = false
+    }
+
+    val rows = remember(query, results, searching) {
+        buildList {
+            add(Triple("__GPS__", "Use GPS / Auto Location", if (repository.manualWeatherLocationName() == null) "✓" else "Auto"))
+            if (searching) {
+                add(Triple("__LOADING__", "Searching...", ""))
+            } else {
+                results.forEachIndexed { idx, r ->
+                    val sub = listOf(r.admin1, r.country).filter { it.isNotBlank() }.joinToString(", ")
+                    add(Triple("res_$idx", r.name, sub))
+                }
+            }
+        }
+    }
+
+    val focus = rememberFocusListState("pick_weather_location")
+    val activate: (Int) -> Unit = { idx ->
+        val item = rows.getOrNull(idx)
+        if (item?.first == "__GPS__") {
+            repository.clearManualWeatherLocation()
+            scope.launch { repository.refreshWeather() }
+            onBack()
+        } else if (item?.first?.startsWith("res_") == true) {
+            val rIdx = item.first.removePrefix("res_").toIntOrNull()
+            val chosen = rIdx?.let { results.getOrNull(it) }
+            if (chosen != null) {
+                repository.setManualWeatherLocation(chosen.name, chosen.latitude, chosen.longitude)
+                scope.launch { repository.refreshWeather() }
+                onBack()
+            }
+        }
+    }
+    ListInputEffect(focus, activate)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = insets.top),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.labelPrimary.copy(alpha = 0.08f))
+                .border(1.dp, colors.labelPrimary.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            PodiumTextField(
+                value = query,
+                onValueChange = { query = it.take(48) },
+                textStyle = TextStyle(color = colors.labelPrimary, fontSize = 14.sp),
+                description = "Type city or town name...",
+                focusRequester = focusRequester,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (query.isEmpty()) {
+                BasicText(
+                    text = "Type your city or town (e.g. Sfax, Sousse, Ariana)...",
+                    style = TextStyle(color = colors.labelSecondary.copy(alpha = 0.65f), fontSize = 14.sp),
+                )
+            }
+        }
+
+        FocusList(
+            items = rows,
+            state = focus,
+            key = { it.first },
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = insets.bottom),
+            onActivate = activate,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { item, _, focused ->
+            MenuRow(
+                label = item.second,
+                focused = focused,
+                value = item.third,
+                showChevron = false,
+            )
+        }
     }
 }
 
@@ -402,6 +600,8 @@ private fun EditAlarmScreen(
             "Time" to timeValue,
             "Status" to if (alarm.enabled) "ON" else "OFF",
             "Wake Sound (${alarm.soundType.label})" to alarm.soundTitle,
+            "Max Volume" to "${alarm.maxVolumePercent}%",
+            "Snooze" to "${alarm.snoozeMinutes} min",
             "WakeIQ Smart Window" to "${alarm.smartWindowMinutes} min before",
             "WakeIQ Gradual Ramp" to "${alarm.rampDurationMinutes} min fade-in",
             "Repeat" to alarm.daysSummary,
@@ -416,26 +616,28 @@ private fun EditAlarmScreen(
             1 -> repository.updateAlarm(alarm.copy(enabled = !alarm.enabled))
             2 -> navigate(ClockPlace.PickSoundType(alarm.id))
             3 -> {
-                val windows = listOf(0, 5, 10, 15, 30)
-                val next = windows[(windows.indexOf(alarm.smartWindowMinutes) + 1) % windows.size]
-                repository.updateAlarm(alarm.copy(smartWindowMinutes = next))
+                val vols = listOf(20, 30, 40, 50, 60, 70, 80, 90, 100)
+                val next = vols[(vols.indexOf(alarm.maxVolumePercent).coerceAtLeast(0) + 1) % vols.size]
+                repository.updateAlarm(alarm.copy(maxVolumePercent = next))
             }
             4 -> {
-                val ramps = listOf(1, 3, 5, 10, 15)
-                val next = ramps[(ramps.indexOf(alarm.rampDurationMinutes) + 1) % ramps.size]
-                repository.updateAlarm(alarm.copy(rampDurationMinutes = next))
+                val snoozes = listOf(3, 5, 9, 10, 15, 20, 30)
+                val next = snoozes[(snoozes.indexOf(alarm.snoozeMinutes).coerceAtLeast(0) + 1) % snoozes.size]
+                repository.updateAlarm(alarm.copy(snoozeMinutes = next))
             }
             5 -> {
-                val nextDays = when {
-                    alarm.daysOfWeek.isEmpty() -> setOf(1, 2, 3, 4, 5)
-                    alarm.daysOfWeek == setOf(1, 2, 3, 4, 5) -> setOf(1, 2, 3, 4, 5, 6, 7)
-                    alarm.daysOfWeek.size == 7 -> setOf(6, 7)
-                    else -> emptySet()
-                }
-                repository.updateAlarm(alarm.copy(daysOfWeek = nextDays))
+                val windows = listOf(0, 5, 10, 15, 30)
+                val next = windows[(windows.indexOf(alarm.smartWindowMinutes).coerceAtLeast(0) + 1) % windows.size]
+                repository.updateAlarm(alarm.copy(smartWindowMinutes = next))
             }
-            6 -> repository.triggerAlarmNow(alarm)
-            7 -> {
+            6 -> {
+                val ramps = listOf(1, 3, 5, 10, 15)
+                val next = ramps[(ramps.indexOf(alarm.rampDurationMinutes).coerceAtLeast(0) + 1) % ramps.size]
+                repository.updateAlarm(alarm.copy(rampDurationMinutes = next))
+            }
+            7 -> navigate(ClockPlace.PickRepeatDays(alarm.id))
+            8 -> repository.triggerAlarmNow(alarm)
+            9 -> {
                 repository.deleteAlarm(alarm.id)
                 onBack()
             }
@@ -485,7 +687,75 @@ private fun EditAlarmScreen(
             label = pair.first,
             focused = focused,
             value = pair.second,
-            showChevron = idx == 2,
+            showChevron = idx == 2 || idx == 7,
+        )
+    }
+}
+
+@Composable
+private fun PickRepeatDaysScreen(
+    alarmId: String,
+    repository: ClockRepository,
+    onBack: () -> Unit,
+) {
+    val alarms by repository.alarms.collectAsStateWithLifecycle()
+    val alarm = remember(alarms, alarmId) { alarms.find { it.id == alarmId } }
+    val insets = LocalScreenInsets.current
+
+    if (alarm == null) {
+        onBack()
+        return
+    }
+
+    val dayEntries = remember {
+        listOf(
+            0 to "Once (No Repeat)",
+            8 to "Every Day",
+            1 to "Monday",
+            2 to "Tuesday",
+            3 to "Wednesday",
+            4 to "Thursday",
+            5 to "Friday",
+            6 to "Saturday",
+            7 to "Sunday",
+        )
+    }
+
+    val focus = rememberFocusListState("pick_repeat_days_${alarm.id}")
+    val activate: (Int) -> Unit = { idx ->
+        val entry = dayEntries.getOrNull(idx)
+        if (entry != null) {
+            val nextDays = when (entry.first) {
+                0 -> emptySet()
+                8 -> setOf(1, 2, 3, 4, 5, 6, 7)
+                else -> {
+                    val d = entry.first
+                    if (d in alarm.daysOfWeek) alarm.daysOfWeek - d else alarm.daysOfWeek + d
+                }
+            }
+            repository.updateAlarm(alarm.copy(daysOfWeek = nextDays, enabled = true))
+        }
+    }
+    ListInputEffect(focus, activate)
+
+    FocusList(
+        items = dayEntries,
+        state = focus,
+        key = { it.first },
+        contentPadding = insets.listPadding(),
+        onActivate = activate,
+        modifier = Modifier.fillMaxSize(),
+    ) { entry, _, focused ->
+        val checked = when (entry.first) {
+            0 -> alarm.daysOfWeek.isEmpty()
+            8 -> alarm.daysOfWeek.size == 7
+            else -> entry.first in alarm.daysOfWeek
+        }
+        MenuRow(
+            label = entry.second,
+            focused = focused,
+            value = if (checked) "✓" else "",
+            showChevron = false,
         )
     }
 }
@@ -1127,11 +1397,28 @@ fun WakeIQRingingOverlay(
                     val surahId = alarm.soundId.toIntOrNull() ?: 1
                     val surah = AllSurahs.find { it.id == surahId } ?: AllSurahs.first()
                     val reciter = graph.quranRepository.activeReciter.value
-                    val t = surah.toPodiumTrack(reciter)
-                    graph.catalog.remember(listOf(t))
-                    controller.playContext(listOf(t.id), 0, surah.nameArabic)
+                    val allTracks = AllSurahs.map { it.toPodiumTrack(reciter) }
+                    val startIdx = AllSurahs.indexOfFirst { it.id == surah.id }.coerceAtLeast(0)
+                    // Release fallback chime audio focus BEFORE starting ExoPlayer stream
                     ActiveAlarmController.stopFallbackChime()
-                    true
+                    graph.catalog.remember(allTracks)
+                    controller.setRepeat(app.podium.player.api.RepeatMode.ONE)
+                    controller.playContext(allTracks.map { it.id }, startIdx, surah.nameArabic)
+                    controller.play()
+                    // Wait up to 12s for stream to start playing before falling back to chime
+                    var playingConfirmed = false
+                    var waited = 0
+                    while (waited < 12_000 && ActiveAlarmController.ringingAlarm?.id == alarm.id) {
+                        val st = controller.snapshot.value.status
+                        if (st is PlaybackStatus.Playing) {
+                            playingConfirmed = true
+                            break
+                        }
+                        if (st is PlaybackStatus.Error) break
+                        delay(200)
+                        waited += 200
+                    }
+                    playingConfirmed
                 }
                 AlarmSoundType.MELODIC_CHIME -> false
             }
@@ -1141,8 +1428,10 @@ fun WakeIQRingingOverlay(
             ActiveAlarmController.startFallbackChime(context)
         }
 
-        // Gradual volume ramp over rampDurationMinutes (leave screen brightness untouched)
+        // Gradual volume ramp over rampDurationMinutes capped at alarm.maxVolumePercent
         val rampTotalMs = (alarm.rampDurationMinutes.coerceIn(1, 30) * 60_000L)
+        val maxTargetVol = ((maxVol * alarm.maxVolumePercent.coerceIn(20, 100)) / 100f)
+            .roundToInt().coerceIn(1, maxVol)
         val startMs = SystemClock.uptimeMillis()
 
         while (ActiveAlarmController.ringingAlarm?.id == alarm.id) {
@@ -1150,7 +1439,7 @@ fun WakeIQRingingOverlay(
             val progress = (elapsed.toFloat() / rampTotalMs.toFloat()).coerceIn(0.08f, 1.0f)
             ActiveAlarmController.rampProgress = progress
 
-            val targetVol = (maxVol * progress).roundToInt().coerceIn(1, maxVol)
+            val targetVol = (maxTargetVol * progress).roundToInt().coerceIn(1, maxTargetVol)
             audio?.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
 
             delay(2000)
@@ -1169,6 +1458,9 @@ fun WakeIQRingingOverlay(
     val currentTime = remember(nowTick) {
         SimpleDateFormat("HH:mm", Locale.US).format(Date(nowTick))
     }
+    val currentDate = remember(nowTick) {
+        SimpleDateFormat("EEEE, MMM d", Locale.US).format(Date(nowTick))
+    }
 
     val weather by graph.clockRepository.weatherReport.collectAsStateWithLifecycle()
     val snapshot by controller.snapshot.collectAsStateWithLifecycle()
@@ -1176,9 +1468,9 @@ fun WakeIQRingingOverlay(
     var fallbackPlaying by remember { mutableStateOf(true) }
 
     val imAwakeLabel = when (lang.code) {
-        "ar" -> "أنا مستيقظ (إيقاف)"
+        "ar" -> "أنا مستيقظ"
         "fr" -> "Je suis réveillé"
-        "tr" -> "Uyandım (Kapat)"
+        "tr" -> "Uyandım"
         "ru" -> "Я проснулся"
         else -> "I'm Awake"
     }
@@ -1188,365 +1480,769 @@ fun WakeIQRingingOverlay(
         ActiveAlarmController.dismiss(context)
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                androidx.compose.ui.graphics.Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF0F172A),
-                        Color(0xFF0B0D14),
-                        Color(0xFF08090E),
-                    ),
-                ),
-            )
-            .padding(horizontal = 24.dp, vertical = 28.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            // 1. Dynamic Animated Weather Icon
-            AnimatedWeatherIllustration(
-                condition = weather.condition,
-                modifier = Modifier.height(136.dp).fillMaxWidth(),
-            )
+    val cityDisplay = if (lang.code == "ar") weather.cityNameArabic else weather.cityName
+    val condDisplay = weather.conditionLabel(lang.code)
+    val effectiveVolPct = (progress * alarm.maxVolumePercent).roundToInt().coerceIn(1, alarm.maxVolumePercent)
 
-            // 2. Large Today's Weather Report Card
-            val cityDisplay = if (lang.code == "ar") weather.cityNameArabic else weather.cityName
-            val condDisplay = weather.conditionLabel(lang.code)
-            Row(
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Live Animated Atmospheric Weather Background (sun, clouds, fog, rain, storm, snow, night)
+        WeatherAtmosphereBackground(
+            condition = weather.condition,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // 1. Apple Lock-Screen Style Hero Header (Date, City, Compact Clock)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color.White.copy(alpha = 0.09f))
-                    .border(1.2.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
-                    .padding(horizontal = 22.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(top = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    BasicText(
-                        text = cityDisplay,
-                        style = TextStyle(
-                            color = Color.White,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-                    BasicText(
-                        text = condDisplay,
-                        style = TextStyle(
-                            color = Color(0xFF93C5FD),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
-                }
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    BasicText(
-                        text = "${weather.temperatureC}°C",
-                        style = TextStyle(
-                            color = Color.White,
-                            fontSize = 34.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                        ),
-                    )
-                    BasicText(
-                        text = "▲ ${weather.highC}°  ▼ ${weather.lowC}°",
-                        style = TextStyle(
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
-                }
+                BasicText(
+                    text = "$currentDate  •  $cityDisplay",
+                    style = TextStyle(
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.4.sp,
+                    ),
+                )
+                BasicText(
+                    text = currentTime,
+                    style = TextStyle(
+                        color = Color.White,
+                        fontSize = 68.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-2).sp,
+                    ),
+                )
             }
 
-            // 3. Large Snooze Card with Actual Current Time (No "Snooze" word)
-            Box(
+            // 2. Scrollable Frosted Apple-Style Weather Intelligence Stack
+            Column(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xFF1E2433),
-                                Color(0xFF151924),
-                            ),
-                        ),
-                    )
-                    .border(1.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(28.dp))
-                    .clickable {
-                        controller.pause()
-                        graph.clockRepository.snoozeAlarm(alarm, 9)
-                    }
-                    .padding(vertical = 26.dp, horizontal = 20.dp),
-                contentAlignment = Alignment.Center,
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                // Weather Summary + 3-Metric Strip (Humidity, UV, Wind)
                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color.Black.copy(alpha = 0.34f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    BasicText(
-                        text = currentTime,
-                        style = TextStyle(
-                            color = Color.White,
-                            fontSize = 76.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 2.sp,
-                        ),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        BasicText(
-                            text = "💤 +9 min",
-                            style = TextStyle(
-                                color = Color(0xFF94A3B8),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            AnimatedWeatherIllustration(
+                                condition = weather.condition,
+                                modifier = Modifier.size(54.dp),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                BasicText(
+                                    text = "${weather.temperatureC}°",
+                                    style = TextStyle(
+                                        color = Color.White,
+                                        fontSize = 36.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                )
+                                BasicText(
+                                    text = condDisplay,
+                                    style = TextStyle(
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                )
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            BasicText(
+                                text = "H:${weather.highC}°  L:${weather.lowC}°",
+                                style = TextStyle(
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                            BasicText(
+                                text = alarm.label,
+                                style = TextStyle(
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    fontSize = 12.sp,
+                                ),
+                            )
+                        }
+                    }
+
+                    // 3 Apple-style glass metric pills: Humidity, UV, Wind
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        WeatherMetricTile(
+                            label = "HUMIDITY",
+                            value = "${weather.humidityPercent}%",
+                            modifier = Modifier.weight(1f),
+                        )
+                        WeatherMetricTile(
+                            label = "UV INDEX",
+                            value = String.format(Locale.US, "%.1f", weather.uvIndex),
+                            modifier = Modifier.weight(1f),
+                        )
+                        WeatherMetricTile(
+                            label = "WIND",
+                            value = "${weather.windSpeedKmh} km/h",
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
+
+                // 24-Hour Expressive Weather Diagram (compact so Radar fits on screen)
+                if (weather.hourly.size >= 2) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color.Black.copy(alpha = 0.34f))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        BasicText(
+                            text = "24-HOUR FORECAST",
+                            style = TextStyle(
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.8.sp,
+                            ),
+                        )
+                        ExpressiveHourlyDiagram(
+                            points = weather.hourly,
+                            lineColor = Color(0xFF60A5FA),
+                            textColor = Color.White,
+                            subTextColor = Color.White.copy(alpha = 0.72f),
+                            ringColor = Color(0xFF0F172A),
+                            modifier = Modifier.fillMaxWidth().height(96.dp),
+                        )
+                    }
+                }
+
+                // Live Animated Location Radar (Past Hours)
+                val radarBase = weather.radarBaseTileUrl
+                if (radarBase != null && weather.radarFrameUrls.isNotEmpty()) {
+                    WeatherRadarCard(
+                        cityName = cityDisplay,
+                        baseTileUrl = radarBase,
+                        frameUrls = weather.radarFrameUrls,
+                        pinX = weather.radarPinX,
+                        pinY = weather.radarPinY,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
 
-            // 4. I'm Awake Button with Integrated Sound Ramp Fill
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(62.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF14291D))
-                    .border(1.dp, Color(0xFF30D158).copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-                    .clickable {
-                        controller.pause()
-                        ActiveAlarmController.dismiss(context)
-                    },
+            // 3. Pinned Bottom Dock: Side-by-Side Matching Glass Cards (Snooze + I'm Awake) + Mini Player
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Progressive fill from left to right as sound ramps up
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0.08f, 1f))
-                        .fillMaxHeight()
-                        .background(
-                            androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color(0xFF22C55E),
-                                    Color(0xFF30D158),
-                                ),
-                            ),
-                        ),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                        .weight(1f)
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF60A5FA).copy(alpha = 0.24f))
+                        .border(1.2.dp, Color(0xFF60A5FA).copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                        .clickable {
+                            controller.pause()
+                            graph.clockRepository.snoozeAlarm(alarm, alarm.snoozeMinutes)
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
                     BasicText(
-                        text = imAwakeLabel,
+                        text = "Snooze +${alarm.snoozeMinutes}m",
                         style = TextStyle(
                             color = Color.White,
-                            fontSize = 17.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.2.sp,
                         ),
                     )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black.copy(alpha = 0.34f))
+                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(20.dp))
+                        .clickable {
+                            controller.pause()
+                            ActiveAlarmController.dismiss(context)
+                        },
+                ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.28f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .fillMaxWidth(progress.coerceIn(0.08f, 1f))
+                            .fillMaxHeight()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.12f),
+                                        Color.White.copy(alpha = 0.20f),
+                                    ),
+                                ),
+                            ),
+                    )
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
                     ) {
                         BasicText(
-                            text = "🔊 ${(progress * 100).roundToInt()}%",
+                            text = imAwakeLabel,
                             style = TextStyle(
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
+                                color = Color.White.copy(alpha = 0.94f),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.2.sp,
                             ),
                         )
                     }
                 }
             }
 
-            // 5. Large Mini Player for the Active Alarm Media
+            // Compact Frosted Mini Player for Active Alarm Media
             val activeItem = snapshot.item
             val isCatalogPlaying = snapshot.isActive && snapshot.intent == app.podium.player.api.PlayIntent.PLAY
             val isPlayingNow = if (snapshot.isActive) isCatalogPlaying else fallbackPlaying
             val mediaTitle = activeItem?.title?.takeIf { it.isNotBlank() } ?: alarm.soundTitle
             val mediaSubtitle = activeItem?.artistDisplay?.takeIf { it.isNotBlank() } ?: alarm.soundType.label
 
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(Color(0xFF141822))
-                    .border(1.2.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(26.dp))
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    // Large Artwork or Source Badge
-                    Box(
-                        modifier = Modifier
-                            .height(66.dp)
-                            .fillMaxWidth(0.20f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF23293A)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val artUri = activeItem?.artworkUri
-                        if (!artUri.isNullOrBlank()) {
-                            app.podium.core.designsystem.artwork.ArtworkImage(
-                                uri = artUri,
-                                size = 66.dp,
-                                fallbackText = mediaTitle,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            app.podium.core.designsystem.symbol.Symbol(
-                                symbol = PodiumSymbol.Note,
-                                color = Color(0xFF38BDF8),
-                                size = 28.dp,
-                                weight = 700,
-                                filled = true,
-                            )
-                        }
-                    }
-
-                    // Title & Subtitle
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        BasicText(
-                            text = mediaTitle,
-                            maxLines = 1,
-                            style = TextStyle(
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
+                    val artUri = activeItem?.artworkUri
+                    if (!artUri.isNullOrBlank()) {
+                        app.podium.core.designsystem.artwork.ArtworkImage(
+                            uri = artUri,
+                            size = 44.dp,
+                            fallbackText = mediaTitle,
+                            modifier = Modifier.fillMaxSize(),
                         )
-                        BasicText(
-                            text = mediaSubtitle,
-                            maxLines = 1,
-                            style = TextStyle(
-                                color = Color(0xFF94A3B8),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
+                    } else {
+                        app.podium.core.designsystem.symbol.Symbol(
+                            symbol = PodiumSymbol.Note,
+                            color = Color.White,
+                            size = 20.dp,
+                            weight = 700,
+                            filled = true,
                         )
                     }
                 }
-
-                // Large Transport Controls Row: Prev / Play-Pause / Next
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .clickable {
-                                if (snapshot.isActive) {
-                                    controller.previous()
+                    BasicText(
+                        text = mediaTitle,
+                        maxLines = 1,
+                        style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                    )
+                    BasicText(
+                        text = mediaSubtitle,
+                        maxLines = 1,
+                        style = TextStyle(color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .clickable {
+                            if (snapshot.isActive) {
+                                if (isCatalogPlaying) controller.pause() else controller.play()
+                            } else {
+                                val player = ActiveAlarmController.fallbackPlayer
+                                if (player?.isPlaying == true) {
+                                    runCatching { player.pause() }
+                                    fallbackPlaying = false
                                 } else {
-                                    ActiveAlarmController.startFallbackChime(context)
+                                    if (player != null) runCatching { player.start() }
+                                    else ActiveAlarmController.startFallbackChime(context)
                                     fallbackPlaying = true
                                 }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        app.podium.core.designsystem.symbol.Symbol(
-                            symbol = PodiumSymbol.Previous,
-                            color = Color.White,
-                            size = 21.dp,
-                            weight = 700,
-                            filled = true,
-                        )
-                    }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    app.podium.core.designsystem.symbol.Symbol(
+                        symbol = if (isPlayingNow) PodiumSymbol.Pause else PodiumSymbol.Play,
+                        color = Color.White,
+                        size = 18.dp,
+                        weight = 700,
+                        filled = true,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable {
+                            if (snapshot.isActive) controller.next()
+                            else {
+                                ActiveAlarmController.startFallbackChime(context)
+                                fallbackPlaying = true
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    app.podium.core.designsystem.symbol.Symbol(
+                        symbol = PodiumSymbol.Next,
+                        color = Color.White,
+                        size = 16.dp,
+                        weight = 700,
+                        filled = true,
+                    )
+                }
+            }
+        }
+    }
+}
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .height(52.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White.copy(alpha = 0.18f))
-                            .clickable {
-                                if (snapshot.isActive) {
-                                    if (isCatalogPlaying) controller.pause() else controller.play()
-                                } else {
-                                    val player = ActiveAlarmController.fallbackPlayer
-                                    if (player?.isPlaying == true) {
-                                        runCatching { player.pause() }
-                                        fallbackPlaying = false
-                                    } else {
-                                        if (player != null) {
-                                            runCatching { player.start() }
-                                        } else {
-                                            ActiveAlarmController.startFallbackChime(context)
-                                        }
-                                        fallbackPlaying = true
-                                    }
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        app.podium.core.designsystem.symbol.Symbol(
-                            symbol = if (isPlayingNow) PodiumSymbol.Pause else PodiumSymbol.Play,
-                            color = Color.White,
-                            size = 24.dp,
-                            weight = 700,
-                            filled = true,
-                        )
-                    }
+@Composable
+private fun WeatherMetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        BasicText(
+            text = label,
+            style = TextStyle(
+                color = Color.White.copy(alpha = 0.58f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.5.sp,
+            ),
+            maxLines = 1,
+        )
+        BasicText(
+            text = value,
+            style = TextStyle(
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            maxLines = 1,
+        )
+    }
+}
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .clickable {
-                                if (snapshot.isActive) {
-                                    controller.next()
-                                } else {
-                                    ActiveAlarmController.startFallbackChime(context)
-                                    fallbackPlaying = true
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        app.podium.core.designsystem.symbol.Symbol(
-                            symbol = PodiumSymbol.Next,
-                            color = Color.White,
-                            size = 21.dp,
-                            weight = 700,
-                            filled = true,
-                        )
-                    }
+/**
+ * Smooth cubic-Bezier 24-hour temperature & precipitation diagram inspired by expressive-weather.
+ */
+@Composable
+private fun ExpressiveHourlyDiagram(
+    points: List<HourlyWeatherPoint>,
+    lineColor: Color,
+    textColor: Color,
+    subTextColor: Color,
+    ringColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val measurer = rememberTextMeasurer()
+    val cellWidthDp = 46.dp
+    val totalWidthDp = cellWidthDp * points.size
+    val labelStyle = TextStyle(color = textColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    val subStyle = TextStyle(color = subTextColor, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    val rainBlue = Color(0xFF60A5FA)
+
+    Box(modifier = modifier.horizontalScroll(rememberScrollState())) {
+        Canvas(modifier = Modifier.width(totalWidthDp).fillMaxHeight()) {
+            if (points.size < 2) return@Canvas
+            val cw = size.width / points.size
+            val chartTop = 20.dp.toPx()
+            val chartBottom = size.height - 40.dp.toPx()
+            val lo = points.minOf { it.tempC }.toFloat()
+            val hi = points.maxOf { it.tempC }.toFloat()
+            val span = (hi - lo).coerceAtLeast(3f)
+
+            val pts = points.mapIndexed { i, p ->
+                val y = chartBottom - ((p.tempC - lo) / span) * (chartBottom - chartTop)
+                Offset(i * cw + cw / 2f, y)
+            }
+            val curve = Path().apply {
+                moveTo(pts[0].x, pts[0].y)
+                for (i in 1 until pts.size) {
+                    val mx = (pts[i - 1].x + pts[i].x) / 2f
+                    cubicTo(mx, pts[i - 1].y, mx, pts[i].y, pts[i].x, pts[i].y)
+                }
+            }
+            val fill = Path().apply {
+                addPath(curve)
+                lineTo(pts.last().x, chartBottom + 6.dp.toPx())
+                lineTo(pts.first().x, chartBottom + 6.dp.toPx())
+                close()
+            }
+            drawPath(
+                fill,
+                Brush.verticalGradient(
+                    colors = listOf(lineColor.copy(alpha = 0.32f), Color.Transparent),
+                    startY = chartTop,
+                    endY = chartBottom + 6.dp.toPx(),
+                ),
+            )
+            drawPath(curve, lineColor, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
+
+            pts.forEachIndexed { i, pt ->
+                val hp = points[i]
+                val dotColor = when {
+                    hp.tempC >= 30 -> Color(0xFFFB923C)
+                    hp.tempC >= 20 -> Color(0xFFFACC15)
+                    hp.tempC >= 12 -> Color(0xFF38BDF8)
+                    else -> Color(0xFF818CF8)
+                }
+                drawCircle(ringColor, 5.dp.toPx(), pt)
+                drawCircle(dotColor, 3.3.dp.toPx(), pt)
+
+                val tMeas = measurer.measure("${hp.tempC}°", labelStyle)
+                drawText(
+                    tMeas,
+                    topLeft = Offset(pt.x - tMeas.size.width / 2f, (pt.y - tMeas.size.height - 4.dp.toPx()).coerceAtLeast(0f)),
+                )
+
+                val rainStyle = subStyle.copy(
+                    color = if (hp.precipProb > 0) rainBlue else subTextColor.copy(alpha = 0.55f),
+                    fontSize = 9.sp,
+                    fontWeight = if (hp.precipProb >= 20) FontWeight.Bold else FontWeight.Medium,
+                )
+                val rMeas = measurer.measure("💧${hp.precipProb}%", rainStyle)
+                drawText(
+                    rMeas,
+                    topLeft = Offset(pt.x - rMeas.size.width / 2f, chartBottom + 9.dp.toPx()),
+                )
+
+                val hMeas = measurer.measure("${hp.hourLabel.take(2)}h", subStyle)
+                drawText(
+                    hMeas,
+                    topLeft = Offset(pt.x - hMeas.size.width / 2f, size.height - hMeas.size.height - 1.dp.toPx()),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Animated radar map card showing recent precipitation radar frames over the user's location.
+ */
+@Composable
+private fun WeatherRadarCard(
+    cityName: String,
+    baseTileUrl: String,
+    frameUrls: List<String>,
+    pinX: Float = 0.5f,
+    pinY: Float = 0.5f,
+    modifier: Modifier = Modifier,
+) {
+    var baseBmp by remember(baseTileUrl) { mutableStateOf<ImageBitmap?>(null) }
+    var frameBmps by remember(frameUrls) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
+    var frameIdx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(baseTileUrl, frameUrls) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            fun fetchBmp(url: String): ImageBitmap? = runCatching {
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    setRequestProperty("User-Agent", "CHORT-MusicPlayer/1.0 (Android)")
+                }
+                val bmp = if (conn.responseCode == 200) {
+                    conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+                } else null
+                conn.disconnect()
+                bmp?.asImageBitmap()
+            }.getOrNull()
+
+            baseBmp = fetchBmp(baseTileUrl)
+            frameBmps = frameUrls.mapNotNull { fetchBmp(it) }
+        }
+    }
+
+    LaunchedEffect(frameBmps.size) {
+        if (frameBmps.size > 1) {
+            while (true) {
+                delay(650L)
+                frameIdx = (frameIdx + 1) % frameBmps.size
+            }
+        }
+    }
+
+    val base = baseBmp ?: return
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color.Black.copy(alpha = 0.34f))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText(
+                text = "RADAR • $cityName",
+                style = TextStyle(color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp),
+            )
+            val total = frameBmps.size.coerceAtLeast(1)
+            BasicText(
+                text = if (frameIdx == total - 1) "LIVE" else "FRAME ${frameIdx + 1}/$total",
+                style = TextStyle(color = Color(0xFF38BDF8), fontSize = 10.sp, fontWeight = FontWeight.Bold),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(126.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF0B1120)),
+        ) {
+            Image(
+                bitmap = base,
+                contentDescription = "Radar base map",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+            frameBmps.getOrNull(frameIdx)?.let { overlay ->
+                Image(
+                    bitmap = overlay,
+                    contentDescription = "Radar precipitation frame",
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.78f,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            // Exact location pin dot
+            Canvas(Modifier.fillMaxSize()) {
+                val c = Offset(size.width * pinX, size.height * pinY)
+                drawCircle(Color.White.copy(alpha = 0.45f), 9.dp.toPx(), c)
+                drawCircle(Color(0xFF38BDF8), 4.5.dp.toPx(), c)
+            }
+        }
+    }
+}
+
+/**
+ * Full-bleed Apple Weather-inspired animated atmospheric background for every condition.
+ */
+@Composable
+private fun WeatherAtmosphereBackground(
+    condition: WeatherCondition,
+    modifier: Modifier = Modifier,
+) {
+    var phase by remember { mutableStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = SystemClock.uptimeMillis()
+        while (true) {
+            phase = ((SystemClock.uptimeMillis() - start) % 10_000L) / 10_000f
+            delay(33L)
+        }
+    }
+
+    val gradientColors = when (condition) {
+        WeatherCondition.SUNNY -> listOf(Color(0xFF1D4ED8), Color(0xFF3B82F6), Color(0xFFEA580C))
+        WeatherCondition.CLEAR_NIGHT -> listOf(Color(0xFF040714), Color(0xFF0F172A), Color(0xFF1E1B4B))
+        WeatherCondition.PARTLY_CLOUDY -> listOf(Color(0xFF1E3A5F), Color(0xFF334155), Color(0xFF0F172A))
+        WeatherCondition.CLOUDY -> listOf(Color(0xFF334155), Color(0xFF1E293B), Color(0xFF0F172A))
+        WeatherCondition.FOGGY -> listOf(Color(0xFF475569), Color(0xFF334155), Color(0xFF1E293B))
+        WeatherCondition.RAINY -> listOf(Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF0C192C))
+        WeatherCondition.STORM -> listOf(Color(0xFF090D16), Color(0xFF1E1B3A), Color(0xFF0B1120))
+        WeatherCondition.SNOWY -> listOf(Color(0xFF1E293B), Color(0xFF334155), Color(0xFF475569))
+    }
+
+    Canvas(modifier = modifier.background(Brush.verticalGradient(gradientColors))) {
+        val w = size.width
+        val h = size.height
+        val wave = kotlin.math.sin(phase * 2f * Math.PI.toFloat())
+
+        fun drawBgCloud(cx: Float, cy: Float, scale: Float, alpha: Float) {
+            val r = w * 0.34f * scale
+            val puffs = listOf(
+                Triple(-0.42f, 0.08f, 0.72f),
+                Triple(-0.15f, -0.06f, 0.92f),
+                Triple(0.18f, -0.03f, 0.85f),
+                Triple(0.45f, 0.10f, 0.65f),
+                Triple(0.0f, 0.16f, 1.05f),
+            )
+            puffs.forEach { (dx, dy, s) ->
+                val center = Offset(cx + r * dx, cy + r * dy)
+                val pr = r * s
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = alpha * 0.65f),
+                            Color(0xFFE2E8F0).copy(alpha = alpha * 0.25f),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                        radius = pr,
+                    ),
+                    radius = pr,
+                    center = center,
+                )
+            }
+        }
+
+        when (condition) {
+            WeatherCondition.SUNNY -> {
+                val sunCenter = Offset(w * 0.80f, h * 0.14f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFFF7C2).copy(alpha = 0.85f), Color(0xFFFBBF24).copy(alpha = 0.35f), Color.Transparent),
+                        center = sunCenter,
+                        radius = w * (0.72f + 0.05f * wave),
+                    ),
+                    radius = w * 0.78f,
+                    center = sunCenter,
+                )
+                for (i in 0 until 10) {
+                    val angle = (i * 36f + phase * 360f) * (Math.PI / 180.0)
+                    val ca = kotlin.math.cos(angle).toFloat()
+                    val sa = kotlin.math.sin(angle).toFloat()
+                    drawLine(
+                        color = Color(0xFFFFF3B0).copy(alpha = 0.30f),
+                        start = Offset(sunCenter.x + ca * 48.dp.toPx(), sunCenter.y + sa * 48.dp.toPx()),
+                        end = Offset(sunCenter.x + ca * 130.dp.toPx(), sunCenter.y + sa * 130.dp.toPx()),
+                        strokeWidth = 3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                drawCircle(Color(0xFFFFF3B0).copy(alpha = 0.90f), 36.dp.toPx(), sunCenter)
+            }
+            WeatherCondition.CLEAR_NIGHT -> {
+                // Crescent moon in upper right
+                val mc = Offset(w * 0.80f, h * 0.13f)
+                drawCircle(Color(0xFF93C5FD).copy(alpha = 0.16f), 58.dp.toPx(), mc)
+                drawCircle(Color(0xFFFEF08A).copy(alpha = 0.88f), 26.dp.toPx(), mc)
+                drawCircle(Color(0xFF0A1128), 22.dp.toPx(), Offset(mc.x + 11.dp.toPx(), mc.y - 6.dp.toPx()))
+                for (i in 0 until 42) {
+                    val sx = ((i * 73) % 100) / 100f * w
+                    val sy = ((i * 41) % 60) / 100f * h
+                    val twinkle = (0.30f + 0.70f * kotlin.math.abs(kotlin.math.sin((phase + i * 0.13f) * 2f * Math.PI.toFloat()))).coerceIn(0f, 1f)
+                    drawCircle(Color.White.copy(alpha = twinkle * 0.95f), radius = (1.5f + (i % 3) * 0.9f).dp.toPx(), center = Offset(sx, sy))
+                }
+            }
+            WeatherCondition.PARTLY_CLOUDY -> {
+                val sunCenter = Offset(w * 0.78f, h * 0.13f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFDE047).copy(alpha = 0.65f), Color(0xFFF59E0B).copy(alpha = 0.18f), Color.Transparent),
+                        center = sunCenter,
+                        radius = w * 0.55f,
+                    ),
+                    radius = w * 0.55f,
+                    center = sunCenter,
+                )
+                for (i in 0 until 5) {
+                    val cx = ((phase * w * (0.45f + i * 0.10f) + i * w * 0.30f) % (w * 1.5f)) - w * 0.25f
+                    drawBgCloud(cx, h * (0.09f + i * 0.11f), 0.95f + (i % 2) * 0.25f, 0.28f + (i % 2) * 0.08f)
+                }
+            }
+            WeatherCondition.CLOUDY -> {
+                for (i in 0 until 6) {
+                    val cx = ((phase * w * (0.40f + i * 0.09f) + i * w * 0.26f) % (w * 1.5f)) - w * 0.25f
+                    drawBgCloud(cx, h * (0.06f + i * 0.10f), 1.05f + (i % 3) * 0.2f, 0.26f + (i % 2) * 0.10f)
+                }
+            }
+            WeatherCondition.FOGGY -> {
+                for (i in 0 until 8) {
+                    val y = h * (0.08f + i * 0.11f)
+                    val xShift = wave * 36.dp.toPx() * if (i % 2 == 0) 1f else -1f
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.22f),
+                        topLeft = Offset(-50f + xShift, y),
+                        size = Size(w + 100f, 52.dp.toPx()),
+                        cornerRadius = CornerRadius(26.dp.toPx(), 26.dp.toPx()),
+                    )
+                }
+            }
+            WeatherCondition.RAINY, WeatherCondition.STORM -> {
+                for (i in 0 until 4) {
+                    val cx = ((phase * w * 0.35f + i * w * 0.32f) % (w * 1.5f)) - w * 0.25f
+                    drawBgCloud(cx, h * (0.05f + i * 0.06f), 1.15f, 0.18f)
+                }
+                if (condition == WeatherCondition.STORM && ((phase * 20f).toInt() % 11 == 0)) {
+                    drawRect(Color.White.copy(alpha = 0.22f))
+                }
+                for (i in 0 until 55) {
+                    val dropPhase = (phase * 4.5f + i * 0.13f) % 1f
+                    val rx = ((i * 37) % 100) / 100f * w
+                    val ry = dropPhase * h
+                    drawLine(
+                        color = Color(0xFF93C5FD).copy(alpha = 0.55f),
+                        start = Offset(rx, ry),
+                        end = Offset(rx - 7.dp.toPx(), ry + 22.dp.toPx()),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            WeatherCondition.SNOWY -> {
+                for (i in 0 until 48) {
+                    val snowPhase = (phase * 1.8f + i * 0.15f) % 1f
+                    val sx = ((i * 53) % 100) / 100f * w + kotlin.math.sin((snowPhase + i) * 5f) * 18.dp.toPx()
+                    val sy = snowPhase * h
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.78f),
+                        radius = (2.5f + (i % 3) * 1.2f).dp.toPx(),
+                        center = Offset(sx, sy),
+                    )
                 }
             }
         }
@@ -1676,6 +2372,20 @@ private fun AnimatedWeatherIllustration(
             WeatherCondition.CLOUDY -> {
                 drawCloudShape(cx - r * 0.32f - drift * 0.5f, cy - r * 0.18f, 0.92f, Color(0xFF64748B))
                 drawCloudShape(cx + r * 0.15f + drift * 0.7f, cy + r * 0.15f, 1.12f, Color(0xFFCBD5E1))
+            }
+
+            WeatherCondition.FOGGY -> {
+                drawCloudShape(cx + drift * 0.3f, cy - r * 0.25f, 1.0f, Color(0xFF94A3B8))
+                for (i in 0..2) {
+                    val ly = cy + r * (0.35f + i * 0.28f)
+                    drawLine(
+                        color = Color(0xFFE2E8F0).copy(alpha = 0.75f),
+                        start = Offset(cx - r * 0.9f + drift * 0.4f, ly),
+                        end = Offset(cx + r * 0.9f + drift * 0.4f, ly),
+                        strokeWidth = 3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
             }
 
             WeatherCondition.RAINY -> {

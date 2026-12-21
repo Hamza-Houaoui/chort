@@ -142,10 +142,10 @@ class WakeIQAlarmService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val dismissIntent = Intent(this, WakeIQAlarmService::class.java).apply {
+        val dismissIntent = Intent(this, AlarmTriggerReceiver::class.java).apply {
             this.action = "ACTION_DISMISS"
         }
-        val dismissPi = PendingIntent.getService(
+        val dismissPi = PendingIntent.getBroadcast(
             this,
             9002,
             dismissIntent,
@@ -177,8 +177,9 @@ class WakeIQAlarmService : Service() {
             )
             .build()
 
-        runCatching {
-            startForeground(9001, notification)
+        if (runCatching { startForeground(9001, notification) }.isFailure) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         // Start fallback chime if Melodic Chime is selected (or while MainActivity boots up)
@@ -202,10 +203,7 @@ class WakeIQAlarmService : Service() {
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        val appCtx = context.applicationContext
-        val repo = ClockRepository(appCtx)
         val action = intent?.action.orEmpty()
-
         // Reschedule all enabled alarms after phone reboot, locked boot, or time/timezone change
         if (
             action == Intent.ACTION_BOOT_COMPLETED ||
@@ -215,11 +213,21 @@ class AlarmReceiver : BroadcastReceiver() {
             action == Intent.ACTION_TIMEZONE_CHANGED ||
             action == "android.app.action.SCHEDULE_EXACT_ALARM_STATE_CHANGED"
         ) {
-            repo.rescheduleAllEnabledAlarms()
+            ClockRepository(context.applicationContext).rescheduleAllEnabledAlarms()
+        }
+    }
+}
+
+/** Internal only: alarm triggers and the notification's Dismiss action. */
+class AlarmTriggerReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val appCtx = context.applicationContext
+        if (intent?.action == "ACTION_DISMISS") {
+            ActiveAlarmController.dismiss(appCtx)
             return
         }
-
         val alarmId = intent?.getStringExtra("alarm_id") ?: return
+        val repo = ClockRepository(appCtx)
         val alarm = repo.findAlarm(alarmId) ?: return
         ActiveAlarmController.acquireWakeLock(appCtx)
         ActiveAlarmController.ringingAlarm = alarm
@@ -424,7 +432,7 @@ class ClockRepository(context: Context) {
     ) {
         val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val triggerAt = overrideTriggerMs ?: nextTriggerMillis(alarm, minDelayMs)
-        val intent = Intent(appContext, AlarmReceiver::class.java).apply {
+        val intent = Intent(appContext, AlarmTriggerReceiver::class.java).apply {
             putExtra("alarm_id", alarm.id)
         }
         val pi = PendingIntent.getBroadcast(
@@ -449,7 +457,7 @@ class ClockRepository(context: Context) {
 
     private fun cancelSystemAlarm(alarmId: String) {
         val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val intent = Intent(appContext, AlarmReceiver::class.java)
+        val intent = Intent(appContext, AlarmTriggerReceiver::class.java)
         val pi = PendingIntent.getBroadcast(
             appContext,
             alarmId.hashCode(),
@@ -472,6 +480,8 @@ class ClockRepository(context: Context) {
                     put("days", JSONArray(a.daysOfWeek.toList()))
                     put("smartWindowMinutes", a.smartWindowMinutes)
                     put("rampDurationMinutes", a.rampDurationMinutes)
+                    put("maxVolumePercent", a.maxVolumePercent)
+                    put("snoozeMinutes", a.snoozeMinutes)
                     put("soundType", a.soundType.name)
                     put("soundId", a.soundId)
                     put("soundTitle", a.soundTitle)
@@ -517,6 +527,8 @@ class ClockRepository(context: Context) {
                         daysOfWeek = days,
                         smartWindowMinutes = o.optInt("smartWindowMinutes", 15),
                         rampDurationMinutes = o.optInt("rampDurationMinutes", 5),
+                        maxVolumePercent = o.optInt("maxVolumePercent", 100).coerceIn(20, 100),
+                        snoozeMinutes = o.optInt("snoozeMinutes", 9).coerceIn(1, 60),
                         soundType = sType,
                         soundId = o.optString("soundId", ""),
                         soundTitle = o.optString("soundTitle", "Gentle Morning Chime"),
@@ -546,6 +558,21 @@ class ClockRepository(context: Context) {
         val o = JSONObject(raw)
         val condName = o.optString("condition", WeatherCondition.SUNNY.name)
         val cond = WeatherCondition.entries.find { it.name == condName } ?: WeatherCondition.SUNNY
+        val hourlyArr = o.optJSONArray("hourly")
+        val hourly = buildList {
+            if (hourlyArr != null) {
+                for (i in 0 until hourlyArr.length()) {
+                    val h = hourlyArr.optJSONObject(i) ?: continue
+                    add(
+                        HourlyWeatherPoint(
+                            hourLabel = h.optString("hour", ""),
+                            tempC = h.optInt("temp", 20),
+                            precipProb = h.optInt("precip", 0),
+                        ),
+                    )
+                }
+            }
+        }
         WeatherReport(
             cityName = o.optString("cityName", "Tunis"),
             cityNameArabic = o.optString("cityNameArabic", o.optString("cityName", "تونس")),
@@ -553,11 +580,28 @@ class ClockRepository(context: Context) {
             highC = o.optInt("highC", 26),
             lowC = o.optInt("lowC", 16),
             condition = cond,
+            humidityPercent = o.optInt("humidityPercent", 55),
+            uvIndex = o.optDouble("uvIndex", 3.0),
+            windSpeedKmh = o.optInt("windSpeedKmh", 12),
+            latitude = o.optDouble("latitude", 36.8065),
+            longitude = o.optDouble("longitude", 10.1815),
+            hourly = hourly,
         )
     }.getOrDefault(defaultWeather())
 
     private fun saveCachedWeather(report: WeatherReport) {
         runCatching {
+            val hourlyArr = JSONArray().apply {
+                report.hourly.forEach { h ->
+                    put(
+                        JSONObject().apply {
+                            put("hour", h.hourLabel)
+                            put("temp", h.tempC)
+                            put("precip", h.precipProb)
+                        },
+                    )
+                }
+            }
             val o = JSONObject().apply {
                 put("cityName", report.cityName)
                 put("cityNameArabic", report.cityNameArabic)
@@ -565,12 +609,81 @@ class ClockRepository(context: Context) {
                 put("highC", report.highC)
                 put("lowC", report.lowC)
                 put("condition", report.condition.name)
+                put("humidityPercent", report.humidityPercent)
+                put("uvIndex", report.uvIndex)
+                put("windSpeedKmh", report.windSpeedKmh)
+                put("latitude", report.latitude)
+                put("longitude", report.longitude)
+                put("hourly", hourlyArr)
             }
             prefs.edit().putString("cached_weather_json", o.toString()).apply()
         }
     }
 
+    fun manualWeatherLocationName(): String? =
+        prefs.getString("manual_weather_name", null)?.takeIf { it.isNotBlank() }
+
+    fun setManualWeatherLocation(name: String, lat: Double, lon: Double) {
+        prefs.edit()
+            .putString("manual_weather_name", name)
+            .putFloat("manual_weather_lat", lat.toFloat())
+            .putFloat("manual_weather_lon", lon.toFloat())
+            .apply()
+    }
+
+    fun clearManualWeatherLocation() {
+        prefs.edit()
+            .remove("manual_weather_name")
+            .remove("manual_weather_lat")
+            .remove("manual_weather_lon")
+            .apply()
+    }
+
+    suspend fun searchWeatherLocations(query: String): List<GeoLocationResult> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val trimmed = query.trim()
+            if (trimmed.length < 2) return@withContext emptyList()
+            runCatching {
+                val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
+                val url = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=8&language=en&format=json"
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    requestMethod = "GET"
+                }
+                val results = buildList {
+                    if (conn.responseCode == 200) {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val arr = JSONObject(body).optJSONArray("results")
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                val name = o.optString("name").takeIf { it.isNotBlank() } ?: continue
+                                add(
+                                    GeoLocationResult(
+                                        name = name,
+                                        admin1 = o.optString("admin1", ""),
+                                        country = o.optString("country", ""),
+                                        latitude = o.optDouble("latitude", 0.0),
+                                        longitude = o.optDouble("longitude", 0.0),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    conn.disconnect()
+                }
+                results
+            }.getOrDefault(emptyList())
+        }
+
     private fun resolveGpsOrPrimaryCoordinates(): Triple<Double, Double, Pair<String, String>> {
+        val manualName = manualWeatherLocationName()
+        if (manualName != null && prefs.contains("manual_weather_lat") && prefs.contains("manual_weather_lon")) {
+            val lat = prefs.getFloat("manual_weather_lat", 36.8065f).toDouble()
+            val lon = prefs.getFloat("manual_weather_lon", 10.1815f).toDouble()
+            return Triple(lat, lon, manualName to manualName)
+        }
         val primary = worldCities().firstOrNull() ?: ALL_WORLD_CITIES.first()
         runCatching {
             val hasFine = appContext.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -623,11 +736,59 @@ class ClockRepository(context: Context) {
         return Triple(primary.latitude, primary.longitude, primary.name to primary.nameArabic)
     }
 
+    private data class RadarTileResult(
+        val baseUrl: String?,
+        val frames: List<String>,
+        val pinX: Float,
+        val pinY: Float,
+    )
+
+    private fun fetchRadarTiles(lat: Double, lon: Double): RadarTileResult = runCatching {
+        val zoom = 7
+        val n = (1 shl zoom).toDouble()
+        val xFloat = (lon + 180.0) / 360.0 * n
+        val latRad = Math.toRadians(lat.coerceIn(-85.0, 85.0))
+        val yFloat = (1.0 - kotlin.math.ln(kotlin.math.tan(latRad) + 1.0 / kotlin.math.cos(latRad)) / Math.PI) / 2.0 * n
+        val x = kotlin.math.floor(xFloat).toInt().coerceIn(0, (1 shl zoom) - 1)
+        val y = kotlin.math.floor(yFloat).toInt().coerceIn(0, (1 shl zoom) - 1)
+        val pinX = (xFloat - x).toFloat().coerceIn(0.06f, 0.94f)
+        val pinY = (yFloat - y).toFloat().coerceIn(0.06f, 0.94f)
+        val baseUrl = "https://tile.openstreetmap.org/$zoom/$x/$y.png"
+
+        val conn = (java.net.URL("https://api.rainviewer.com/public/weather-maps.json").openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 5000
+            requestMethod = "GET"
+        }
+        val frames = buildList {
+            if (conn.responseCode == 200) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val root = JSONObject(body)
+                val host = root.optString("host", "https://tilecache.rainviewer.com")
+                val past = root.optJSONObject("radar")?.optJSONArray("past")
+                if (past != null) {
+                    val start = (past.length() - 12).coerceAtLeast(0)
+                    for (i in start until past.length()) {
+                        val path = past.optJSONObject(i)?.optString("path").orEmpty()
+                        if (path.isNotBlank()) {
+                            add("$host$path/256/$zoom/$x/$y/2/1_1.png")
+                        }
+                    }
+                }
+            }
+            conn.disconnect()
+        }
+        RadarTileResult(baseUrl, frames, pinX, pinY)
+    }.getOrDefault(RadarTileResult(null, emptyList(), 0.5f, 0.5f))
+
     suspend fun refreshWeather() {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val (lat, lon, names) = resolveGpsOrPrimaryCoordinates()
-                val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto"
+                val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                    "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,uv_index,weather_code,is_day" +
+                    "&hourly=temperature_2m,precipitation_probability" +
+                    "&daily=temperature_2m_max,temperature_2m_min,uv_index_max&forecast_days=2&timezone=auto"
                 val conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout = 6000
                     readTimeout = 6000
@@ -638,7 +799,13 @@ class ClockRepository(context: Context) {
                     val root = JSONObject(body)
                     val current = root.optJSONObject("current")
                     val daily = root.optJSONObject("daily")
+                    val hourlyObj = root.optJSONObject("hourly")
                     val temp = current?.optDouble("temperature_2m", 22.0)?.let { kotlin.math.round(it).toInt() } ?: 22
+                    val humidity = current?.optDouble("relative_humidity_2m", 55.0)?.let { kotlin.math.round(it).toInt() } ?: 55
+                    val wind = current?.optDouble("wind_speed_10m", 12.0)?.let { kotlin.math.round(it).toInt() } ?: 12
+                    val uvCurr = current?.optDouble("uv_index", Double.NaN) ?: Double.NaN
+                    val uvMax = daily?.optJSONArray("uv_index_max")?.optDouble(0, 3.0) ?: 3.0
+                    val uv = if (uvCurr.isNaN()) uvMax else uvCurr
                     val code = current?.optInt("weather_code", 0) ?: 0
                     val isDay = (current?.optInt("is_day", 1) ?: 1) == 1
                     val maxArr = daily?.optJSONArray("temperature_2m_max")
@@ -648,12 +815,31 @@ class ClockRepository(context: Context) {
                     val cond = when (code) {
                         0 -> if (isDay) WeatherCondition.SUNNY else WeatherCondition.CLEAR_NIGHT
                         1, 2 -> WeatherCondition.PARTLY_CLOUDY
-                        3, 45, 48 -> WeatherCondition.CLOUDY
+                        3 -> WeatherCondition.CLOUDY
+                        45, 48 -> WeatherCondition.FOGGY
                         in 51..67, in 80..82 -> WeatherCondition.RAINY
                         in 71..77, 85, 86 -> WeatherCondition.SNOWY
                         in 95..99 -> WeatherCondition.STORM
                         else -> if (isDay) WeatherCondition.SUNNY else WeatherCondition.CLEAR_NIGHT
                     }
+                    val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                    val hourlyTimes = hourlyObj?.optJSONArray("time")
+                    val hourlyTemps = hourlyObj?.optJSONArray("temperature_2m")
+                    val hourlyPrecip = hourlyObj?.optJSONArray("precipitation_probability")
+                    val hourlyList = buildList {
+                        if (hourlyTimes != null && hourlyTemps != null) {
+                            val startIdx = currentHour.coerceIn(0, (hourlyTimes.length() - 24).coerceAtLeast(0))
+                            val endIdx = (startIdx + 24).coerceAtMost(hourlyTimes.length())
+                            for (i in startIdx until endIdx) {
+                                val tStr = hourlyTimes.optString(i, "")
+                                val hLabel = if (tStr.length >= 16) tStr.substring(11, 16) else "${i % 24}:00"
+                                val tVal = kotlin.math.round(hourlyTemps.optDouble(i, temp.toDouble())).toInt()
+                                val pVal = hourlyPrecip?.optInt(i, 0) ?: 0
+                                add(HourlyWeatherPoint(hLabel, tVal, pVal))
+                            }
+                        }
+                    }
+                    val radar = fetchRadarTiles(lat, lon)
                     val report = WeatherReport(
                         cityName = names.first,
                         cityNameArabic = names.second,
@@ -661,6 +847,16 @@ class ClockRepository(context: Context) {
                         highC = maxOf(high, temp),
                         lowC = minOf(low, temp),
                         condition = cond,
+                        humidityPercent = humidity,
+                        uvIndex = uv,
+                        windSpeedKmh = wind,
+                        latitude = lat,
+                        longitude = lon,
+                        hourly = hourlyList,
+                        radarBaseTileUrl = radar.baseUrl,
+                        radarFrameUrls = radar.frames,
+                        radarPinX = radar.pinX,
+                        radarPinY = radar.pinY,
                     )
                     _weatherReport.value = report
                     saveCachedWeather(report)

@@ -135,6 +135,8 @@ fun AppearanceScreen(
     val appearance by repository.appearance.collectAsStateWithLifecycle()
     val winampMode by repository.winampMode.collectAsStateWithLifecycle()
     val foldmanMode by repository.foldmanMode.collectAsStateWithLifecycle()
+    val terminalMode by repository.terminalMode.collectAsStateWithLifecycle()
+    val winPhoneMode by repository.winPhoneMode.collectAsStateWithLifecycle()
     val nowPlayingStyle by repository.nowPlayingStyle.collectAsStateWithLifecycle()
     val hideNowPlayingTray by repository.hideNowPlayingTray.collectAsStateWithLifecycle()
     val immersive by repository.immersive.collectAsStateWithLifecycle()
@@ -194,6 +196,8 @@ fun AppearanceScreen(
                 value = when {
                     winampMode -> "Winamp XP"
                     foldmanMode -> "Walkman"
+                    terminalMode -> "Terminal"
+                    winPhoneMode -> "Win Phone"
                     else -> null
                 },
             )
@@ -786,7 +790,7 @@ private fun lyricsBackgroundChoice(choice: app.podium.core.designsystem.theme.Ly
     app.podium.core.designsystem.theme.LyricsBackground.WHITE -> "Always white"
 }
 
-private enum class RetroModeRow { ChortClassic, WinampXp, CassetteWalkman, WalkmanColor, WalkmanClicks, WalkmanHaptics }
+private enum class RetroModeRow { ChortClassic, WinampXp, CassetteWalkman, TerminalTui, WinPhone, WalkmanColor, WalkmanClicks, WalkmanHaptics }
 
 private val WalkmanColorChoices = listOf(
     Triple("BLUE_TPS_L2", "TPS-L2 Blue", Color(0xFF2F6FB5)),
@@ -801,6 +805,8 @@ private val WalkmanColorChoices = listOf(
 fun RetroModesScreen(repository: DeviceSettingsRepository) {
     val winampMode by repository.winampMode.collectAsStateWithLifecycle()
     val foldmanMode by repository.foldmanMode.collectAsStateWithLifecycle()
+    val terminalMode by repository.terminalMode.collectAsStateWithLifecycle()
+    val winPhoneMode by repository.winPhoneMode.collectAsStateWithLifecycle()
     val finishId by repository.foldmanFinish.collectAsStateWithLifecycle()
     val clicks by repository.foldmanClicks.collectAsStateWithLifecycle()
     val hapticsOn by repository.foldmanHaptics.collectAsStateWithLifecycle()
@@ -818,6 +824,8 @@ fun RetroModesScreen(repository: DeviceSettingsRepository) {
                 haptics.confirm()
                 repository.setWinampMode(false)
                 repository.setFoldmanMode(false)
+                repository.setTerminalMode(false)
+                repository.setWinPhoneMode(false)
             }
             RetroModeRow.WinampXp -> {
                 haptics.confirm()
@@ -826,6 +834,14 @@ fun RetroModesScreen(repository: DeviceSettingsRepository) {
             RetroModeRow.CassetteWalkman -> {
                 haptics.confirm()
                 repository.setFoldmanMode(true)
+            }
+            RetroModeRow.TerminalTui -> {
+                haptics.confirm()
+                repository.setTerminalMode(true)
+            }
+            RetroModeRow.WinPhone -> {
+                haptics.confirm()
+                repository.setWinPhoneMode(true)
             }
             RetroModeRow.WalkmanColor -> {
                 haptics.confirm()
@@ -861,7 +877,7 @@ fun RetroModesScreen(repository: DeviceSettingsRepository) {
             RetroModeRow.ChortClassic -> MenuRow(
                 "CHORT Classic",
                 focused,
-                selected = !winampMode && !foldmanMode,
+                selected = !winampMode && !foldmanMode && !terminalMode && !winPhoneMode,
                 showChevron = false,
             )
             RetroModeRow.WinampXp -> MenuRow(
@@ -876,6 +892,20 @@ fun RetroModesScreen(repository: DeviceSettingsRepository) {
                 focused,
                 value = "Deck + VU",
                 selected = foldmanMode,
+                showChevron = false,
+            )
+            RetroModeRow.TerminalTui -> MenuRow(
+                "Terminal TUI",
+                focused,
+                value = "ncmpcpp + cava",
+                selected = terminalMode,
+                showChevron = false,
+            )
+            RetroModeRow.WinPhone -> MenuRow(
+                "Win Phone",
+                focused,
+                value = "Metro / Xbox Music",
+                selected = winPhoneMode,
                 showChevron = false,
             )
             RetroModeRow.WalkmanColor -> MenuRow(

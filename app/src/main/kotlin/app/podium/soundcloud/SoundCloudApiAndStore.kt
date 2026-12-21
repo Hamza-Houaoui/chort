@@ -187,22 +187,34 @@ class SoundCloudApi(
     }
 
     fun getStream(limit: Int = 30): List<SoundCloudTrack> {
-        return try {
-            val body = requestJson("/stream", mapOf("limit" to limit.toString())) ?: return emptyList()
-            val json = JSONObject(body)
-            val collection = json.optJSONArray("collection") ?: JSONArray()
-            val list = mutableListOf<SoundCloudTrack>()
-            for (i in 0 until collection.length()) {
-                val item = collection.optJSONObject(i) ?: continue
-                val trackObj = item.optJSONObject("track") ?: if (item.optString("kind") == "track") item else null
-                if (trackObj != null) {
-                    val track = parseTrack(trackObj)
-                    if (track != null) list.add(track)
+        val list = mutableListOf<SoundCloudTrack>()
+        try {
+            val body = requestJson("/stream", mapOf("limit" to limit.toString()))
+            if (body != null) {
+                val json = JSONObject(body)
+                val collection = json.optJSONArray("collection") ?: JSONArray()
+                for (i in 0 until collection.length()) {
+                    val item = collection.optJSONObject(i) ?: continue
+                    val trackObj = item.optJSONObject("track") ?: if (item.optString("kind") == "track") item else null
+                    if (trackObj != null) {
+                        parseTrack(trackObj)?.let { list.add(it) }
+                    } else {
+                        val plTracks = item.optJSONObject("playlist")?.optJSONArray("tracks")
+                        if (plTracks != null) {
+                            for (j in 0 until plTracks.length()) {
+                                plTracks.optJSONObject(j)?.let { parseTrack(it) }?.let { list.add(it) }
+                            }
+                        }
+                    }
                 }
             }
-            list
         } catch (_: Exception) {
-            emptyList()
+            // Fall through to charts fallback below
+        }
+        return if (list.isNotEmpty()) {
+            list.distinctBy { it.id }
+        } else {
+            getCharts("soundcloud:genres:all-music", limit)
         }
     }
 
@@ -477,6 +489,7 @@ class SoundCloudRepository(
     val currentUser: StateFlow<SoundCloudUser?> = _currentUser.asStateFlow()
 
     val streamTracks = MutableStateFlow<List<SoundCloudTrack>>(emptyList())
+    val isLoadingStream = MutableStateFlow(false)
     val likedTracks = MutableStateFlow<List<SoundCloudTrack>>(emptyList())
     val userPlaylists = MutableStateFlow<List<SoundCloudPlaylist>>(emptyList())
     val chartsTracks = MutableStateFlow<List<SoundCloudTrack>>(emptyList())
@@ -606,10 +619,15 @@ class SoundCloudRepository(
 
     fun loadStream() {
         scope.launch {
-            val tracks = api.getStream()
-            if (tracks.isNotEmpty()) {
-                cacheTracks(tracks)
+            isLoadingStream.value = true
+            try {
+                val tracks = api.getStream()
+                if (tracks.isNotEmpty()) {
+                    cacheTracks(tracks)
+                }
                 streamTracks.value = tracks
+            } finally {
+                isLoadingStream.value = false
             }
         }
     }

@@ -61,6 +61,10 @@ data class WakeAlarm(
     val smartWindowMinutes: Int = 15,
     /** WakeIQ Gradual Sound & Brightness Ramp (1, 3, 5, 10, 15 min) */
     val rampDurationMinutes: Int = 5,
+    /** Maximum volume percentage the alarm ramps up to (20..100, step 10) */
+    val maxVolumePercent: Int = 100,
+    /** Snooze duration in minutes (3, 5, 9, 10, 15, 20, 30) */
+    val snoozeMinutes: Int = 9,
     val soundType: AlarmSoundType = AlarmSoundType.MELODIC_CHIME,
     val soundId: String = "",
     val soundTitle: String = "Gentle Morning Chime",
@@ -95,12 +99,20 @@ sealed interface ClockPlace {
         override val title: String = "Add City"
     }
 
+    data object PickWeatherLocation : ClockPlace {
+        override val title: String = "Weather Location"
+    }
+
     data object AlarmsList : ClockPlace {
         override val title: String = "Alarms"
     }
 
     data class EditAlarm(val alarmId: String) : ClockPlace {
         override val title: String = "Edit Alarm"
+    }
+
+    data class PickRepeatDays(val alarmId: String) : ClockPlace {
+        override val title: String = "Repeat"
     }
 
     data class PickSoundType(val alarmId: String) : ClockPlace {
@@ -127,8 +139,10 @@ sealed interface ClockPlace {
             Menu -> "menu"
             WorldClock -> "world"
             AddWorldCity -> "add_city"
+            PickWeatherLocation -> "weather_location"
             AlarmsList -> "alarms"
             is EditAlarm -> "edit:${place.alarmId}"
+            is PickRepeatDays -> "repeat_days:${place.alarmId}"
             is PickSoundType -> "sound_type:${place.alarmId}"
             is PickSoundItem -> "sound_item:${place.alarmId}:${place.soundType.name}"
             Stopwatch -> "stopwatch"
@@ -138,8 +152,10 @@ sealed interface ClockPlace {
         fun decode(raw: String): ClockPlace = when {
             raw == "world" -> WorldClock
             raw == "add_city" -> AddWorldCity
+            raw == "weather_location" -> PickWeatherLocation
             raw == "alarms" -> AlarmsList
             raw.startsWith("edit:") -> EditAlarm(raw.removePrefix("edit:"))
+            raw.startsWith("repeat_days:") -> PickRepeatDays(raw.removePrefix("repeat_days:"))
             raw.startsWith("sound_type:") -> PickSoundType(raw.removePrefix("sound_type:"))
             raw.startsWith("sound_item:") -> {
                 val parts = raw.removePrefix("sound_item:").split(":", limit = 2)
@@ -181,10 +197,25 @@ enum class WeatherCondition {
     CLEAR_NIGHT,
     PARTLY_CLOUDY,
     CLOUDY,
+    FOGGY,
     RAINY,
     STORM,
     SNOWY,
 }
+
+data class GeoLocationResult(
+    val name: String,
+    val admin1: String = "",
+    val country: String = "",
+    val latitude: Double,
+    val longitude: Double,
+)
+
+data class HourlyWeatherPoint(
+    val hourLabel: String,
+    val tempC: Int,
+    val precipProb: Int = 0,
+)
 
 data class WeatherReport(
     val cityName: String,
@@ -193,6 +224,16 @@ data class WeatherReport(
     val highC: Int,
     val lowC: Int,
     val condition: WeatherCondition,
+    val humidityPercent: Int = 55,
+    val uvIndex: Double = 3.0,
+    val windSpeedKmh: Int = 12,
+    val latitude: Double = 36.8065,
+    val longitude: Double = 10.1815,
+    val hourly: List<HourlyWeatherPoint> = emptyList(),
+    val radarBaseTileUrl: String? = null,
+    val radarFrameUrls: List<String> = emptyList(),
+    val radarPinX: Float = 0.5f,
+    val radarPinY: Float = 0.5f,
 ) {
     fun conditionLabel(langCode: String): String = when (langCode) {
         "ar" -> when (condition) {
@@ -200,6 +241,7 @@ data class WeatherReport(
             WeatherCondition.CLEAR_NIGHT -> "ليل صافي"
             WeatherCondition.PARTLY_CLOUDY -> "غائم جزئياً"
             WeatherCondition.CLOUDY -> "غائم"
+            WeatherCondition.FOGGY -> "ضبابي"
             WeatherCondition.RAINY -> "ممطر"
             WeatherCondition.STORM -> "عاصف وممطر"
             WeatherCondition.SNOWY -> "مثلج"
@@ -209,6 +251,7 @@ data class WeatherReport(
             WeatherCondition.CLEAR_NIGHT -> "Nuit claire"
             WeatherCondition.PARTLY_CLOUDY -> "Partiellement nuageux"
             WeatherCondition.CLOUDY -> "Nuageux"
+            WeatherCondition.FOGGY -> "Brouillard"
             WeatherCondition.RAINY -> "Pluvieux"
             WeatherCondition.STORM -> "Orageux"
             WeatherCondition.SNOWY -> "Neigeux"
@@ -218,6 +261,7 @@ data class WeatherReport(
             WeatherCondition.CLEAR_NIGHT -> "Açık Gece"
             WeatherCondition.PARTLY_CLOUDY -> "Parçalı Bulutlu"
             WeatherCondition.CLOUDY -> "Bulutlu"
+            WeatherCondition.FOGGY -> "Sisli"
             WeatherCondition.RAINY -> "Yağmurlu"
             WeatherCondition.STORM -> "Fırtınalı"
             WeatherCondition.SNOWY -> "Karlı"
@@ -227,6 +271,7 @@ data class WeatherReport(
             WeatherCondition.CLEAR_NIGHT -> "Ясная ночь"
             WeatherCondition.PARTLY_CLOUDY -> "Переменная облачность"
             WeatherCondition.CLOUDY -> "Облачно"
+            WeatherCondition.FOGGY -> "Туман"
             WeatherCondition.RAINY -> "Дождливо"
             WeatherCondition.STORM -> "Гроза"
             WeatherCondition.SNOWY -> "Снег"
@@ -236,6 +281,7 @@ data class WeatherReport(
             WeatherCondition.CLEAR_NIGHT -> "Clear Night"
             WeatherCondition.PARTLY_CLOUDY -> "Partly Cloudy"
             WeatherCondition.CLOUDY -> "Cloudy"
+            WeatherCondition.FOGGY -> "Foggy"
             WeatherCondition.RAINY -> "Rainy"
             WeatherCondition.STORM -> "Thunderstorm"
             WeatherCondition.SNOWY -> "Snowy"

@@ -762,9 +762,18 @@ class PodiumPlaybackEngine(
             ?.takeIf { it.path == app.podium.sources.api.ResolutionPath.OWNED_COPY && it.isUsableAt(deps.clock.nowMillis()) }
             ?.let { return it }
         val started = CompletableDeferred<Deferred<ResolveOutcome>>()
-        scope.launch { started.complete(startResolve(uid)) }
-        val outcome = runBlocking {
-            withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { started.await().await() }
+        val resolveJob = scope.launch { started.complete(startResolve(uid)) }
+        resolveJob.invokeOnCompletion { cause ->
+            if (!started.isCompleted) {
+                started.completeExceptionally(cause ?: IllegalStateException("Resolution scope ended"))
+            }
+        }
+        val outcome = try {
+            runBlocking {
+                withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { started.await().await() }
+            }
+        } catch (t: Throwable) {
+            throw PodiumResolveException(null, t.message ?: "Resolution cancelled for $uid")
         } ?: throw PodiumResolveException(app.podium.sources.api.HealthOutcome.NETWORK_FAILURE, "Timed out resolving $uid")
         return when (outcome) {
             is ResolveOutcome.Resolved -> outcome.selection

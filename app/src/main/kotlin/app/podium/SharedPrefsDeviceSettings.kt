@@ -292,11 +292,18 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
 
     override fun setWinampMode(enabled: Boolean) {
         _winampMode.value = enabled
-        if (enabled && _foldmanMode.value) {
-            _foldmanMode.value = false
-            prefs.edit { putBoolean(KEY_WINAMP_MODE, true); putBoolean(KEY_FOLDMAN_MODE, false) }
+        if (enabled) {
+            if (_foldmanMode.value) _foldmanMode.value = false
+            if (_terminalMode.value) _terminalMode.value = false
+            if (_winPhoneMode.value) _winPhoneMode.value = false
+            prefs.edit {
+                putBoolean(KEY_WINAMP_MODE, true)
+                putBoolean(KEY_FOLDMAN_MODE, false)
+                putBoolean(KEY_TERMINAL_MODE, false)
+                putBoolean(KEY_WINPHONE_MODE, false)
+            }
         } else {
-            prefs.edit { putBoolean(KEY_WINAMP_MODE, enabled) }
+            prefs.edit { putBoolean(KEY_WINAMP_MODE, false) }
         }
     }
 
@@ -313,11 +320,18 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
 
     override fun setFoldmanMode(enabled: Boolean) {
         _foldmanMode.value = enabled
-        if (enabled && _winampMode.value) {
-            _winampMode.value = false
-            prefs.edit { putBoolean(KEY_FOLDMAN_MODE, true); putBoolean(KEY_WINAMP_MODE, false) }
+        if (enabled) {
+            if (_winampMode.value) _winampMode.value = false
+            if (_terminalMode.value) _terminalMode.value = false
+            if (_winPhoneMode.value) _winPhoneMode.value = false
+            prefs.edit {
+                putBoolean(KEY_FOLDMAN_MODE, true)
+                putBoolean(KEY_WINAMP_MODE, false)
+                putBoolean(KEY_TERMINAL_MODE, false)
+                putBoolean(KEY_WINPHONE_MODE, false)
+            }
         } else {
-            prefs.edit { putBoolean(KEY_FOLDMAN_MODE, enabled) }
+            prefs.edit { putBoolean(KEY_FOLDMAN_MODE, false) }
         }
     }
 
@@ -343,6 +357,70 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
     override fun setFoldmanHaptics(enabled: Boolean) {
         _foldmanHaptics.value = enabled
         prefs.edit { putBoolean(KEY_FOLDMAN_HAPTICS, enabled) }
+    }
+
+    private val _terminalMode = MutableStateFlow(prefs.getBoolean(KEY_TERMINAL_MODE, false))
+    override val terminalMode: StateFlow<Boolean> = _terminalMode.asStateFlow()
+
+    override fun setTerminalMode(enabled: Boolean) {
+        _terminalMode.value = enabled
+        if (enabled) {
+            if (_winampMode.value) _winampMode.value = false
+            if (_foldmanMode.value) _foldmanMode.value = false
+            if (_winPhoneMode.value) _winPhoneMode.value = false
+            prefs.edit {
+                putBoolean(KEY_TERMINAL_MODE, true)
+                putBoolean(KEY_WINAMP_MODE, false)
+                putBoolean(KEY_FOLDMAN_MODE, false)
+                putBoolean(KEY_WINPHONE_MODE, false)
+            }
+        } else {
+            prefs.edit { putBoolean(KEY_TERMINAL_MODE, false) }
+        }
+    }
+
+    private val _terminalTheme = MutableStateFlow(prefs.getString(KEY_TERMINAL_THEME, "MATRIX") ?: "MATRIX")
+    override val terminalTheme: StateFlow<String> = _terminalTheme.asStateFlow()
+
+    override fun setTerminalTheme(themeId: String) {
+        _terminalTheme.value = themeId
+        prefs.edit { putString(KEY_TERMINAL_THEME, themeId) }
+    }
+
+    private val _winPhoneMode = MutableStateFlow(prefs.getBoolean(KEY_WINPHONE_MODE, false))
+    override val winPhoneMode: StateFlow<Boolean> = _winPhoneMode.asStateFlow()
+
+    override fun setWinPhoneMode(enabled: Boolean) {
+        _winPhoneMode.value = enabled
+        if (enabled) {
+            if (_winampMode.value) _winampMode.value = false
+            if (_foldmanMode.value) _foldmanMode.value = false
+            if (_terminalMode.value) _terminalMode.value = false
+            prefs.edit {
+                putBoolean(KEY_WINPHONE_MODE, true)
+                putBoolean(KEY_WINAMP_MODE, false)
+                putBoolean(KEY_FOLDMAN_MODE, false)
+                putBoolean(KEY_TERMINAL_MODE, false)
+            }
+        } else {
+            prefs.edit { putBoolean(KEY_WINPHONE_MODE, false) }
+        }
+    }
+
+    private val _winPhoneAccent = MutableStateFlow(prefs.getInt(KEY_WINPHONE_ACCENT, 0xFF1BA1E2.toInt()))
+    override val winPhoneAccent: StateFlow<Int> = _winPhoneAccent.asStateFlow()
+
+    override fun setWinPhoneAccent(argb: Int) {
+        _winPhoneAccent.value = argb
+        prefs.edit { putInt(KEY_WINPHONE_ACCENT, argb) }
+    }
+
+    private val _winPhoneDark = MutableStateFlow(prefs.getBoolean(KEY_WINPHONE_DARK, true))
+    override val winPhoneDark: StateFlow<Boolean> = _winPhoneDark.asStateFlow()
+
+    override fun setWinPhoneDark(dark: Boolean) {
+        _winPhoneDark.value = dark
+        prefs.edit { putBoolean(KEY_WINPHONE_DARK, dark) }
     }
 
     private companion object {
@@ -400,6 +478,11 @@ class SharedPrefsDeviceSettings(context: Context) : DeviceSettingsRepository {
         const val KEY_FOLDMAN_FINISH = "foldman_finish"
         const val KEY_FOLDMAN_CLICKS = "foldman_clicks"
         const val KEY_FOLDMAN_HAPTICS = "foldman_haptics"
+        const val KEY_TERMINAL_MODE = "terminal_mode"
+        const val KEY_TERMINAL_THEME = "terminal_theme"
+        const val KEY_WINPHONE_MODE = "winphone_mode"
+        const val KEY_WINPHONE_ACCENT = "winphone_accent"
+        const val KEY_WINPHONE_DARK = "winphone_dark"
         const val OPAQUE = 0xFF000000.toInt()
 
         inline fun <reified E : Enum<E>> enumOf(name: String?, default: E): E =

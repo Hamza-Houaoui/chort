@@ -159,6 +159,15 @@ class QuranApi(private val cacheDir: File) {
         return if (cacheFile != null && cacheFile.exists()) runCatching { cacheFile.readText() }.getOrNull() else null
     }
 
+    suspend fun fetchChapterAudioUrl(reciterId: Int, chapterId: Int): String? = withContext(Dispatchers.IO) {
+        val cacheFile = File(baseCache, "audio_url_${reciterId}_${chapterId}.json")
+        val url = "https://api.quran.com/api/v4/chapter_recitations/$reciterId/$chapterId"
+        val raw = get(url, cacheFile) ?: return@withContext null
+        runCatching {
+            JSONObject(raw).optJSONObject("audio_file")?.optString("audio_url")?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
     suspend fun fetchChapterRecitation(reciterId: Int, chapterId: Int): QuranRecitationAudio? = withContext(Dispatchers.IO) {
         val cacheFile = File(baseCache, "recitation_${reciterId}_${chapterId}.json")
         val url = "https://api.quran.com/api/v4/chapter_recitations/$reciterId/$chapterId?segments=true"
@@ -493,6 +502,12 @@ class QuranRepository(
     fun isBookmarked(surahId: Int, ayahNumber: Int): Boolean =
         _bookmarks.value.any { it.surahId == surahId && it.ayahNumber == ayahNumber }
 
+    suspend fun getSurahAudioUrlFast(surahId: Int, reciterId: Int = activeReciter.value.id): String? {
+        audioCache[Pair(surahId, reciterId)]?.audioUrl?.takeIf { it.isNotBlank() }?.let { return it }
+        return api.fetchChapterAudioUrl(reciterId, surahId)
+            ?: getSurahAudio(surahId, reciterId)?.audioUrl?.takeIf { it.isNotBlank() }
+    }
+
     suspend fun getSurahAudio(surahId: Int, reciterId: Int = activeReciter.value.id): QuranRecitationAudio? {
         val pair = Pair(surahId, reciterId)
         audioCache[pair]?.let { return it }
@@ -609,8 +624,7 @@ class QuranMusicSource(
             val surahId = parts.getOrNull(0)?.toIntOrNull() ?: return FacetResolution.Miss(MissReason.NOT_FOUND)
             val reciterId = parts.getOrNull(1)?.toIntOrNull() ?: repository.activeReciter.value.id
 
-            val audio = repository.getSurahAudio(surahId, reciterId)
-            val audioUrl = audio?.audioUrl?.takeIf { it.isNotBlank() }
+            val audioUrl = repository.getSurahAudioUrlFast(surahId, reciterId)
                 ?: return FacetResolution.Miss(MissReason.NOT_FOUND)
 
             return FacetResolution.Resolved(

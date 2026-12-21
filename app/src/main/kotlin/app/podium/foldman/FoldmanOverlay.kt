@@ -1,7 +1,12 @@
 package app.podium.foldman
 
 import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.spring
@@ -74,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.podium.AppGraph
+import app.podium.core.common.Outcome
 import app.podium.core.designsystem.shell.rememberPhysicalRotation
 import app.podium.core.model.Track
 import app.podium.feature.library.LibraryState
@@ -81,6 +87,7 @@ import app.podium.player.api.PlayIntent
 import app.podium.player.api.PlaybackController
 import app.podium.player.api.PlaybackStatus
 import app.podium.radio.RadioCategory
+import app.podium.spotify.toPodiumTrack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -215,6 +222,8 @@ fun FoldmanFullScreenOverlay(
         else -> TapeTransport.PAUSED
     }
 
+    val phonesConnected = rememberHeadphonesConnected(context)
+
     val readout = CassetteReadout(
         source = activeTape,
         transport = transport,
@@ -229,6 +238,7 @@ fun FoldmanFullScreenOverlay(
         volume = volState.fraction,
         keySounds = keySounds,
         haptics = haptics,
+        phonesConnected = phonesConnected,
     )
 
     val anim = rememberDeckAnimations(readout.transport, readout.progress)
@@ -244,7 +254,7 @@ fun FoldmanFullScreenOverlay(
         when {
             shelfOpen -> shelfOpen = false
             manualDeckMode -> manualDeckMode = false
-            else -> graph.deviceSettings.setFoldmanMode(false)
+            else -> Unit // Exit K7 mode only via the CHORT button
         }
     }
 
@@ -502,11 +512,53 @@ fun FoldmanFullScreenOverlay(
 
 private fun inferTapeSource(sourceId: String?, fallback: TapeSource = TapeSource.LOCAL): TapeSource = when (sourceId) {
     "ytmusic" -> TapeSource.YT_MUSIC
+    "spotify" -> TapeSource.SPOTIFY
     "soundcloud" -> TapeSource.SOUNDCLOUD
     "radio" -> TapeSource.RADIO
     "local" -> if (fallback == TapeSource.PLAYLISTS || fallback == TapeSource.DOWNLOADS) fallback else TapeSource.LOCAL
     null -> fallback
     else -> fallback
+}
+
+@Composable
+private fun rememberHeadphonesConnected(context: Context): Boolean {
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    fun checkConnected(): Boolean {
+        val am = audioManager ?: return false
+        return runCatching {
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { info ->
+                when (info.type) {
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_USB_HEADSET,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                    AudioDeviceInfo.TYPE_HEARING_AID -> true
+                    else -> Build.VERSION.SDK_INT >= 31 && info.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                }
+            }
+        }.getOrDefault(false)
+    }
+    var connected by remember { mutableStateOf(checkConnected()) }
+    DisposableEffect(audioManager) {
+        val am = audioManager ?: return@DisposableEffect onDispose {}
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                connected = checkConnected()
+            }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                connected = checkConnected()
+            }
+        }
+        runCatching { am.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) }
+        connected = checkConnected()
+        onDispose {
+            runCatching { am.unregisterAudioDeviceCallback(callback) }
+        }
+    }
+    return connected
 }
 
 // ---------------------------------------------------------------------------
@@ -551,24 +603,26 @@ private fun CoverWalkmanView(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.fillMaxWidth().height(capH)) {
-                    HotlineButton(
-                        onClick = onOpenShelf,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(top = 24.dp, start = 8.dp)
-                            .size(46.dp, 22.dp),
-                    )
                     BasicText(
-                        text = "TAPES",
-                        style = onEnamel.copy(fontSize = 7.sp),
+                        text = "STEREO",
+                        style = serif.copy(fontSize = 26.sp),
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(top = 50.dp, start = 14.dp),
+                            .padding(top = 24.dp, start = 4.dp),
                     )
                 }
-                Spacer(Modifier.height(14.dp))
-                BasicText("STEREO", style = serif.copy(fontSize = 30.sp))
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(8.dp))
+                BasicText(
+                    text = listOf(ui.title, ui.artist)
+                        .filter { it.isNotBlank() }
+                        .joinToString("  —  ")
+                        .ifBlank { "NO TAPE  ·  TAP TAPES" }
+                        .uppercase(Locale.ROOT),
+                    style = onEnamel.copy(fontSize = 9.sp, letterSpacing = 1.4.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier
                         .weight(1f)
@@ -587,18 +641,23 @@ private fun CoverWalkmanView(
                     EjectArrow(onOpenShelf, Modifier.size(28.dp, 54.dp), color = subInk)
                 }
                 Spacer(Modifier.height(12.dp))
-                BasicText(
-                    text = listOf(ui.title, ui.artist)
-                        .filter { it.isNotBlank() }
-                        .joinToString("  —  ")
-                        .ifBlank { "NO TAPE  ·  TAP TAPES" }
-                        .uppercase(Locale.ROOT),
-                    style = onEnamel.copy(fontSize = 9.sp, letterSpacing = 1.4.sp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(8.dp))
-                Wordmark("CHORT", 38.sp, light = finish.lightInk)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Wordmark("CHORT", 36.sp, light = finish.lightInk)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        HotlineButton(
+                            onClick = onOpenShelf,
+                            modifier = Modifier.size(44.dp, 20.dp),
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        BasicText(
+                            text = "TAPES",
+                            style = onEnamel.copy(fontSize = 7.sp),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(22.dp))
             }
 
@@ -608,49 +667,52 @@ private fun CoverWalkmanView(
                     .weight(0.27f)
                     .fillMaxHeight(),
             ) {
-                val keyH = ((maxHeight - 420.dp) / 5 - 16.dp).coerceIn(32.dp, 62.dp)
+                val keyH = ((maxHeight - 360.dp) / 8 - 10.dp).coerceIn(26.dp, 46.dp)
                 Column(
                     Modifier
                         .fillMaxSize()
                         .chassis(corner = 0.dp, screws = false)
                         .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.End))
-                        .padding(start = 8.dp, end = 10.dp, top = 26.dp, bottom = 22.dp),
+                        .padding(start = 8.dp, end = 10.dp, top = 22.dp, bottom = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    MicGrille(Modifier.fillMaxWidth().height(24.dp))
-                    BasicText("MIC", style = EngravedCaps.copy(fontSize = 7.sp))
-                    Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         StatusLed(ui.transport)
-                        MiniButton("DECK", onSwitchToDeck, symbol = KeySymbol.DECK, diameter = 24.dp)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            PhonesJack(Modifier.size(14.dp), connected = ui.phonesConnected)
+                            BasicText(
+                                "PHONES",
+                                style = EngravedCaps.copy(fontSize = 5.5.sp, letterSpacing = 0.5.sp),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    MicGrille(Modifier.fillMaxWidth().height(18.dp))
+                    BasicText("MIC", style = EngravedCaps.copy(fontSize = 6.5.sp))
+                    Spacer(Modifier.height(6.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val cc = DeckColors.Engrave
+                        DeckKey(KeySymbol.DECK, "DECK", latched = false, onPress = onSwitchToDeck, modifier = Modifier.fillMaxWidth(), height = keyH, captionColor = cc)
+                        DeckKey(KeySymbol.PREV, "PREV", latched = false, onPress = onPrev, modifier = Modifier.fillMaxWidth(), height = keyH, captionColor = cc)
+                        DeckKey(KeySymbol.REW, "REW", latched = ui.transport == TapeTransport.REWINDING, onPress = onRewind, modifier = Modifier.fillMaxWidth(), height = keyH, captionColor = cc)
+                        DeckKey(KeySymbol.PLAY, "PLAY", latched = ui.transport == TapeTransport.PLAYING, onPress = onPlay, modifier = Modifier.fillMaxWidth(), height = keyH, captionColor = cc, accent = ui.transport == TapeTransport.PLAYING)
+                        DeckKey(KeySymbol.FF, "FF", latched = ui.transport == TapeTransport.FAST_FORWARDING, onPress = onFastForward, modifier = Modifier.fillMaxWidth(), height = keyH, captionColor = cc)
+                        DeckKey(KeySymbol.NEXT, "NEXT", latched = false, onPress = onNext, modifier = Modifier.fillMaxWidth(), height = keyH, captionColor = cc)
+                        DeckKey(KeySymbol.PAUSE, "PAUSE", latched = ui.transport == TapeTransport.PAUSED, onPress = onPause, modifier = Modifier.fillMaxWidth(), height = keyH, captionColor = cc)
+                        DeckKey(KeySymbol.STOP, "STOP·EJECT", latched = false, onPress = onStop, modifier = Modifier.fillMaxWidth(), height = keyH, captionColor = cc, mark = if (ui.transport == TapeTransport.STOPPED) Color(0xFFC8352B) else null)
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
-                        MiniButton("AMS", onPrev, symbol = KeySymbol.PREV, diameter = 26.dp)
-                        MiniButton("AMS", onNext, symbol = KeySymbol.NEXT, diameter = 26.dp, enabled = ui.hasNext)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    TransportKeys(
-                        transport = ui.transport,
-                        onStop = onStop,
-                        onRewind = onRewind,
-                        onPlay = onPlay,
-                        onFastForward = onFastForward,
-                        onPause = onPause,
-                        modifier = Modifier.fillMaxWidth(),
-                        keyHeight = keyH,
-                        vertical = true,
-                    )
-                    Spacer(Modifier.height(10.dp))
                     BasicText("VOLUME", style = EngravedCaps.copy(fontSize = 7.sp))
                     VolumeSlider(ui.volume, onVolume, Modifier.fillMaxWidth().weight(1f))
-                    Spacer(Modifier.height(6.dp))
-                    PhonesJack(Modifier.size(17.dp))
-                    BasicText("PHONES", style = EngravedCaps.copy(fontSize = 6.sp))
                 }
             }
         }
@@ -687,6 +749,135 @@ private fun StudioDeckBand(
     val serif = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Black, color = bodyInk, letterSpacing = 2.sp)
     val onEnamel = EngravedCaps.copy(color = subInk)
 
+    if (compact) {
+        Column(
+            modifier
+                .paintedBody(finish.enamel, corner = 22.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StatusLed(ui.transport, captionColor = subInk)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        PhonesJack(Modifier.size(14.dp), connected = ui.phonesConnected)
+                        BasicText(
+                            "PHONES",
+                            style = EngravedCaps.copy(color = subInk, fontSize = 5.5.sp, letterSpacing = 0.5.sp),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End) {
+                    BasicText("STEREO", style = serif.copy(fontSize = 15.sp))
+                    Wordmark("CHORT", 19.sp, light = finish.lightInk)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TapeWindow(ui, anim, vertical = false)
+                }
+                Spacer(Modifier.width(6.dp))
+                EjectArrow(onOpenShelf, Modifier.size(18.dp, 36.dp), color = subInk)
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(Modifier.bezel().padding(3.dp)) {
+                    TapeCounter(anim.reels, digitWidth = 10.dp)
+                }
+                Box(Modifier.bezel().padding(3.dp)) {
+                    DurationDrum(ui.positionMs, ui.durationMs, digitWidth = 10.dp)
+                }
+            }
+            Spacer(Modifier.height(5.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .chassis(corner = 12.dp, screws = false)
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier
+                        .width(92.dp)
+                        .height(42.dp)
+                        .bezel()
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    VuMeter(ui.transport, Modifier.weight(1f).fillMaxHeight(), channel = 0)
+                    VuMeter(ui.transport, Modifier.weight(1f).fillMaxHeight(), channel = 1)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    BasicText("VOLUME", style = EngravedCaps.copy(fontSize = 5.5.sp, letterSpacing = 0.5.sp), maxLines = 1, softWrap = false)
+                    HorizontalVolumeSlider(ui.volume, onVolume, Modifier.fillMaxWidth().height(24.dp))
+                }
+                DeckKey(
+                    symbol = null,
+                    caption = "RESET",
+                    latched = false,
+                    onPress = { anim.reels.resetCounter() },
+                    modifier = Modifier.width(42.dp),
+                    height = 30.dp,
+                    captionColor = DeckColors.Engrave,
+                )
+                if (showPortableSwitch) {
+                    DeckKey(
+                        symbol = KeySymbol.DECK,
+                        caption = "WALK",
+                        latched = false,
+                        onPress = onSwitchToPortable,
+                        modifier = Modifier.width(42.dp),
+                        height = 30.dp,
+                        captionColor = DeckColors.Engrave,
+                    )
+                }
+            }
+            Spacer(Modifier.height(5.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .chassis(corner = 14.dp, screws = false)
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val keyH = 44.dp
+                val cc = DeckColors.Engrave
+                DeckKey(KeySymbol.PREV, "PREV", latched = false, onPress = onPrev, modifier = Modifier.weight(1.18f), height = keyH, captionColor = cc)
+                DeckKey(KeySymbol.REW, "REW", latched = ui.transport == TapeTransport.REWINDING, onPress = onRewind, modifier = Modifier.weight(0.82f), height = keyH, captionColor = cc)
+                DeckKey(KeySymbol.PLAY, "PLAY", latched = ui.transport == TapeTransport.PLAYING, onPress = onPlay, modifier = Modifier.weight(1.25f), height = keyH, captionColor = cc, accent = ui.transport == TapeTransport.PLAYING)
+                DeckKey(KeySymbol.FF, "FF", latched = ui.transport == TapeTransport.FAST_FORWARDING, onPress = onFastForward, modifier = Modifier.weight(0.82f), height = keyH, captionColor = cc)
+                DeckKey(KeySymbol.PAUSE, "PAUSE", latched = ui.transport == TapeTransport.PAUSED, onPress = onPause, modifier = Modifier.weight(1f), height = keyH, captionColor = cc)
+                DeckKey(KeySymbol.STOP, "STOP", latched = false, onPress = onStop, modifier = Modifier.weight(1f), height = keyH, captionColor = cc, mark = if (ui.transport == TapeTransport.STOPPED) Color(0xFFC8352B) else null)
+                DeckKey(KeySymbol.NEXT, "NEXT", latched = false, onPress = onNext, modifier = Modifier.weight(1.18f), height = keyH, captionColor = cc)
+            }
+        }
+        return
+    }
+
     Row(modifier.paintedBody(finish.enamel, corner = 22.dp)) {
         Column(
             Modifier
@@ -714,35 +905,6 @@ private fun StudioDeckBand(
                     .fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Twin VU Needle Meters + 3-Drum 000 Tape Counter + RESET + OPERATE LED
-                Column(
-                    Modifier
-                        .width(if (compact) 124.dp else 156.dp)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-                ) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .bezel()
-                            .padding(5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        VuMeter(ui.transport, Modifier.weight(1f).fillMaxHeight(), channel = 0)
-                        VuMeter(ui.transport, Modifier.weight(1f).fillMaxHeight(), channel = 1)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.bezel().padding(4.dp)) {
-                            TapeCounter(anim.reels, digitWidth = if (compact) 13.dp else 16.dp)
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        MiniButton("RESET", { anim.reels.resetCounter() }, diameter = if (compact) 18.dp else 20.dp)
-                        Spacer(Modifier.width(6.dp))
-                        StatusLed(ui.transport)
-                    }
-                }
-                Spacer(Modifier.width(if (compact) 8.dp else 14.dp))
                 Box(
                     Modifier
                         .weight(1f)
@@ -751,30 +913,51 @@ private fun StudioDeckBand(
                 ) {
                     TapeWindow(ui, anim, vertical = false)
                 }
-                Spacer(Modifier.width(8.dp))
-                EjectArrow(onOpenShelf, Modifier.size(22.dp, 44.dp), color = subInk)
+                Spacer(Modifier.width(6.dp))
+                EjectArrow(onOpenShelf, Modifier.size(20.dp, 40.dp), color = subInk)
             }
-            Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                MiniButton("AMS", onPrev, symbol = KeySymbol.PREV, diameter = if (compact) 25.dp else 30.dp)
-                Spacer(Modifier.width(8.dp))
-                TransportKeys(
-                    transport = ui.transport,
-                    onStop = onStop,
-                    onRewind = onRewind,
-                    onPlay = onPlay,
-                    onFastForward = onFastForward,
-                    onPause = onPause,
-                    modifier = Modifier.weight(1f),
-                    keyHeight = if (compact) 42.dp else 56.dp,
-                    vertical = false,
-                )
-                Spacer(Modifier.width(8.dp))
-                MiniButton("AMS", onNext, symbol = KeySymbol.NEXT, diameter = if (compact) 25.dp else 30.dp, enabled = ui.hasNext)
+            Spacer(Modifier.height(if (compact) 6.dp else 8.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(Modifier.bezel().padding(4.dp)) {
+                    TapeCounter(anim.reels, digitWidth = if (compact) 14.dp else 16.dp)
+                }
+                Row(
+                    Modifier
+                        .width(if (compact) 116.dp else 144.dp)
+                        .height(if (compact) 58.dp else 72.dp)
+                        .bezel()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    VuMeter(ui.transport, Modifier.weight(1f).fillMaxHeight(), channel = 0)
+                    VuMeter(ui.transport, Modifier.weight(1f).fillMaxHeight(), channel = 1)
+                }
+            }
+            Spacer(Modifier.height(if (compact) 6.dp else 8.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .recess(14.dp)
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val keyH = if (compact) 40.dp else 54.dp
+                val cc = Color(0xFF9EA1A7)
+                DeckKey(KeySymbol.PREV, "PREV", latched = false, onPress = onPrev, modifier = Modifier.weight(1f), height = keyH, captionColor = cc)
+                DeckKey(KeySymbol.REW, "REW", latched = ui.transport == TapeTransport.REWINDING, onPress = onRewind, modifier = Modifier.weight(1f), height = keyH, captionColor = cc)
+                DeckKey(KeySymbol.PLAY, "PLAY", latched = ui.transport == TapeTransport.PLAYING, onPress = onPlay, modifier = Modifier.weight(1.25f), height = keyH, captionColor = cc, accent = ui.transport == TapeTransport.PLAYING)
+                DeckKey(KeySymbol.FF, "FF", latched = ui.transport == TapeTransport.FAST_FORWARDING, onPress = onFastForward, modifier = Modifier.weight(1f), height = keyH, captionColor = cc)
+                DeckKey(KeySymbol.PAUSE, "PAUSE", latched = ui.transport == TapeTransport.PAUSED, onPress = onPause, modifier = Modifier.weight(1f), height = keyH, captionColor = cc)
+                DeckKey(KeySymbol.STOP, "STOP", latched = false, onPress = onStop, modifier = Modifier.weight(1f), height = keyH, captionColor = cc, mark = if (ui.transport == TapeTransport.STOPPED) Color(0xFFC8352B) else null)
+                DeckKey(KeySymbol.NEXT, "NEXT", latched = false, onPress = onNext, modifier = Modifier.weight(1f), height = keyH, captionColor = cc)
             }
         }
 
-        // Brushed silver end strip: MIC, CLICK/HAPTIC switches (or WALKMAN flip), VOLUME & PHONES
+        // Brushed silver end strip: CLICK/HAPTIC, RESET, OPERATE, PHONES, VOLUME & WALKMAN
         Row(
             Modifier
                 .weight(0.25f)
@@ -790,19 +973,16 @@ private fun StudioDeckBand(
                     .fillMaxHeight(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (showPortableSwitch) {
-                    MiniButton("WALKMAN", onSwitchToPortable, symbol = KeySymbol.DECK, diameter = 24.dp)
-                } else {
-                    MicGrille(Modifier.fillMaxWidth().height(22.dp))
-                    BasicText("MIC", style = EngravedCaps.copy(fontSize = 7.sp))
-                }
-                Spacer(Modifier.weight(1f))
-                SlideSwitch(ui.keySounds, onSetClicks, "CLICK", height = if (compact) 42.dp else 52.dp)
+                SlideSwitch(ui.keySounds, onSetClicks, "CLICK", height = if (compact) 38.dp else 48.dp)
+                Spacer(Modifier.height(4.dp))
+                SlideSwitch(ui.haptics, onSetHaptics, "HAPTIC", height = if (compact) 38.dp else 48.dp)
                 Spacer(Modifier.height(6.dp))
-                SlideSwitch(ui.haptics, onSetHaptics, "HAPTIC", height = if (compact) 42.dp else 52.dp)
+                MiniButton("RESET", { anim.reels.resetCounter() }, diameter = if (compact) 18.dp else 20.dp)
                 Spacer(Modifier.weight(1f))
-                PhonesJack(Modifier.size(16.dp))
-                BasicText("PHONES", style = EngravedCaps.copy(fontSize = 6.sp))
+                StatusLed(ui.transport)
+                Spacer(Modifier.height(4.dp))
+                PhonesJack(Modifier.size(16.dp), connected = ui.phonesConnected)
+                BasicText("PHONES", style = EngravedCaps.copy(fontSize = 5.5.sp, letterSpacing = 0.5.sp), maxLines = 1, softWrap = false)
             }
             Column(
                 Modifier
@@ -810,8 +990,12 @@ private fun StudioDeckBand(
                     .fillMaxHeight(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                BasicText("VOLUME", style = EngravedCaps.copy(fontSize = 7.sp))
+                BasicText("VOLUME", style = EngravedCaps.copy(fontSize = 6.sp, letterSpacing = 0.6.sp), maxLines = 1, softWrap = false)
                 VolumeSlider(ui.volume, onVolume, Modifier.fillMaxWidth().weight(1f))
+                if (showPortableSwitch) {
+                    Spacer(Modifier.height(4.dp))
+                    MiniButton("WALK", onSwitchToPortable, symbol = KeySymbol.DECK, diameter = 22.dp)
+                }
             }
         }
     }
@@ -852,32 +1036,58 @@ private fun ChortTapeShelf(
     var ytTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var ytLoading by remember { mutableStateOf(false) }
 
+    var myMixTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var myMixLoading by remember { mutableStateOf(false) }
+
+    val spLikes by graph.spotifyRepository.likedTracks.collectAsStateWithLifecycle()
+    val spRecent by graph.spotifyRepository.recentlyPlayed.collectAsStateWithLifecycle()
+    var spSearchTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var spLoading by remember { mutableStateOf(false) }
+    var spQuery by remember { mutableStateOf("") }
+
     val scLikes by graph.soundcloudRepository.likedTracks.collectAsStateWithLifecycle()
     val scCharts by graph.soundcloudRepository.chartsTracks.collectAsStateWithLifecycle()
     var scLoading by remember { mutableStateOf(false) }
 
-    var radios by remember { mutableStateOf(graph.radioRepository.favorites.value + graph.radioRepository.recents.value) }
-    var radioLoading by remember { mutableStateOf(false) }
+    val favoriteRadios by graph.radioRepository.favorites.collectAsStateWithLifecycle()
 
     LaunchedEffect(activeTape) {
         when (activeTape) {
+            TapeSource.MY_MIX -> if (myMixTracks.isEmpty()) {
+                myMixLoading = true
+                myMixTracks = runCatching { app.podium.mymix.loadMyMixCombined(graph) }.getOrDefault(emptyList())
+                myMixLoading = false
+            }
             TapeSource.YT_MUSIC -> if (ytTracks.isEmpty()) {
                 ytLoading = true
                 val likes = runCatching { graph.online.likedTracks.firstOrNull().orEmpty() }.getOrDefault(emptyList())
                 val recent = runCatching { graph.online.recentlyPlayed.firstOrNull().orEmpty() }.getOrDefault(emptyList())
-                ytTracks = (likes + recent).distinctBy { it.id }
+                val combined = (likes + recent).distinctBy { it.id }
+                ytTracks = if (combined.isNotEmpty()) {
+                    combined
+                } else {
+                    val shelves = (runCatching { graph.online.shelves() }.getOrNull() as? Outcome.Success)?.value.orEmpty()
+                    shelves.flatMap { it.tracks }.distinctBy { it.id }
+                }
                 ytLoading = false
+            }
+            TapeSource.SPOTIFY -> if (spLikes.isEmpty() && spRecent.isEmpty() && spSearchTracks.isEmpty()) {
+                spLoading = true
+                if (graph.spotifyRepository.isSignedIn.value) {
+                    runCatching { graph.spotifyRepository.loadLikedSongs() }
+                    runCatching { graph.spotifyRepository.loadRecentlyPlayed() }
+                }
+                if (graph.spotifyRepository.likedTracks.value.isEmpty() && graph.spotifyRepository.recentlyPlayed.value.isEmpty()) {
+                    val res = runCatching { graph.spotifyRepository.search("top hits", types = listOf("track")) }.getOrNull()
+                    spSearchTracks = res?.tracks?.items.orEmpty().filter { it.id.isNotBlank() }.map { it.toPodiumTrack() }
+                }
+                spLoading = false
             }
             TapeSource.SOUNDCLOUD -> if (scLikes.isEmpty() && scCharts.isEmpty()) {
                 scLoading = true
                 runCatching { graph.soundcloudRepository.loadLikes() }
                 runCatching { graph.soundcloudRepository.loadCharts() }
                 scLoading = false
-            }
-            TapeSource.RADIO -> if (radios.isEmpty()) {
-                radioLoading = true
-                radios = runCatching { graph.radioRepository.loadCategory(RadioCategory.TUNISIA) }.getOrDefault(emptyList())
-                radioLoading = false
             }
             else -> Unit
         }
@@ -918,6 +1128,16 @@ private fun ChortTapeShelf(
                             .clickable { onSelectFinish(preset) },
                     )
                 }
+            }
+            if (!isBottomDrawer) {
+                Spacer(Modifier.width(8.dp))
+                HotlineButton(
+                    onClick = {
+                        val nextIdx = (TapeSource.entries.indexOf(activeTape) + 1) % TapeSource.entries.size
+                        onSelectTape(TapeSource.entries[nextIdx])
+                    },
+                    modifier = Modifier.size(30.dp, 14.dp),
+                )
             }
             Spacer(Modifier.weight(1f))
             Box(
@@ -1022,6 +1242,15 @@ private fun ChortTapeShelf(
                     controller = controller,
                     onStarted = onStartedPlaying,
                 )
+                TapeSource.MY_MIX -> JCardTrackList(
+                    tracks = myMixTracks,
+                    currentTrackId = graph.playbackController.snapshot.value.item?.trackId?.value,
+                    emptyText = if (myMixLoading) "Blending My Mix (YT · SP · SC)…" else "No tracks in My Mix yet.",
+                    contextLabel = "My Mix",
+                    graph = graph,
+                    controller = controller,
+                    onStarted = onStartedPlaying,
+                )
                 TapeSource.DOWNLOADS -> JCardTrackList(
                     tracks = downloads,
                     currentTrackId = graph.playbackController.snapshot.value.item?.trackId?.value,
@@ -1034,12 +1263,56 @@ private fun ChortTapeShelf(
                 TapeSource.YT_MUSIC -> JCardTrackList(
                     tracks = ytTracks,
                     currentTrackId = graph.playbackController.snapshot.value.item?.trackId?.value,
-                    emptyText = if (ytLoading) "Loading YouTube Music tape…" else "Play or like songs in YT Music to fill this tape.",
+                    emptyText = if (ytLoading) "Loading YouTube Music tape…" else "No YouTube Music tracks found right now.",
                     contextLabel = "YouTube Music",
                     graph = graph,
                     controller = controller,
                     onStarted = onStartedPlaying,
                 )
+                TapeSource.SPOTIFY -> {
+                    val spBase = remember(spLikes, spRecent, spSearchTracks) {
+                        val accountTracks = (spLikes + spRecent).distinctBy { it.id }.map { it.toPodiumTrack() }
+                        accountTracks.ifEmpty { spSearchTracks }
+                    }
+                    LaunchedEffect(spQuery) {
+                        val q = spQuery.trim()
+                        if (q.length >= 2) {
+                            delay(320)
+                            spLoading = true
+                            val res = runCatching { graph.spotifyRepository.search(q, types = listOf("track")) }.getOrNull()
+                            spSearchTracks = res?.tracks?.items.orEmpty().filter { it.id.isNotBlank() }.map { it.toPodiumTrack() }
+                            spLoading = false
+                        }
+                    }
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = spQuery,
+                            onValueChange = { spQuery = it },
+                            singleLine = true,
+                            textStyle = TypedStyle.copy(fontSize = 11.sp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(DeckColors.Ink.copy(alpha = 0.08f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            decorationBox = { inner ->
+                                if (spQuery.isEmpty()) {
+                                    BasicText("Search Spotify…", style = TypedStyle.copy(fontSize = 11.sp, color = DeckColors.Ink.copy(alpha = 0.45f)))
+                                }
+                                inner()
+                            },
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        JCardTrackList(
+                            tracks = if (spQuery.trim().length >= 2) spSearchTracks else spBase,
+                            currentTrackId = graph.playbackController.snapshot.value.item?.trackId?.value,
+                            emptyText = if (spLoading) "Loading Spotify tape…" else "Type above to search Spotify tracks.",
+                            contextLabel = "Spotify",
+                            graph = graph,
+                            controller = controller,
+                            onStarted = onStartedPlaying,
+                        )
+                    }
+                }
                 TapeSource.SOUNDCLOUD -> {
                     val scTracks = remember(scLikes, scCharts) {
                         (scLikes + scCharts).distinctBy { it.id }.map { it.toPodiumTrack() }
@@ -1117,10 +1390,10 @@ private fun ChortTapeShelf(
                     }
                 }
                 TapeSource.RADIO -> {
-                    val uniqueStations = remember(radios) { radios.distinctBy { it.id } }
+                    val uniqueStations = remember(favoriteRadios) { favoriteRadios.distinctBy { it.id } }
                     if (uniqueStations.isEmpty()) {
                         BasicText(
-                            text = if (radioLoading) "Tuning FM stations…" else "No FM stations loaded.",
+                            text = "No favorite FM stations yet. Favorite stations in Radio first.",
                             style = TypedStyle.copy(color = DeckColors.Ink.copy(alpha = 0.65f)),
                         )
                     } else {
@@ -1130,10 +1403,10 @@ private fun ChortTapeShelf(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            graph.radioRepository.rememberStations(listOf(st))
-                                            val t = st.toPodiumTrack()
-                                            graph.catalog.remember(listOf(t))
-                                            controller.playContext(listOf(t.id), 0, st.name)
+                                            graph.radioRepository.rememberStations(uniqueStations)
+                                            val tracks = uniqueStations.map { it.toPodiumTrack() }
+                                            graph.catalog.remember(tracks)
+                                            controller.playContext(tracks.map { it.id }, idx, "FM Favorites")
                                             onStartedPlaying()
                                         }
                                         .padding(vertical = 7.dp, horizontal = 4.dp),
@@ -1147,7 +1420,7 @@ private fun ChortTapeShelf(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     BasicText(
-                                        text = "FM LIVE",
+                                        text = "FM FAV",
                                         style = TypedStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold, color = DeckColors.AccentDeep),
                                     )
                                 }
@@ -1202,12 +1475,10 @@ private fun TapeSpineChip(
             )
         }
         Spacer(Modifier.width(6.dp))
-        BasicText(
-            text = if (inDeck) "IN DECK" else "LOAD",
-            style = EngravedCaps.copy(
-                color = if (inDeck) Color(0xFFFFD25A) else Color.White.copy(alpha = 0.8f),
-                fontSize = 7.sp,
-            ),
+        TapeSourceIcon(
+            tape = tape,
+            tint = if (inDeck) Color(0xFFFFD25A) else Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.size(16.dp),
         )
     }
 }

@@ -37,10 +37,15 @@ import app.podium.player.remote.MediaSessionRemotePlayback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -150,11 +155,13 @@ class AppGraph(val context: Context) {
     val quranSource = app.podium.quran.QuranMusicSource(quranRepository, java.io.File(context.cacheDir, "quran-art"))
 
     val soundcloudRepository = app.podium.soundcloud.SoundCloudRepository(context)
+    val spotifyRepository = app.podium.spotify.SpotifyRepository(context)
     val galleryRepository = app.podium.gallery.GalleryRepository(context)
     val bookRepository = app.podium.books.BookRepository(context)
     val clockRepository = app.podium.clock.ClockRepository(context)
     val insightsRepository = app.podium.insights.InsightsRepository(context)
     val soundcloudSource = app.podium.soundcloud.SoundCloudMusicSource(soundcloudRepository, java.io.File(context.cacheDir, "soundcloud-art"))
+    val spotifySource = app.podium.spotify.SpotifyMusicSource(spotifyRepository, youtubeMusic, java.io.File(context.cacheDir, "spotify-art"))
 
     @Volatile
     private var webUserAgent: String =
@@ -169,6 +176,7 @@ class AppGraph(val context: Context) {
         registry.register(podcastSource)
         registry.register(quranSource)
         registry.register(soundcloudSource)
+        registry.register(spotifySource)
         sourceSettings.apply()
         RetiredSources.cleanUp(context, credentials)
         appScope.launch(Dispatchers.IO) {
@@ -235,45 +243,92 @@ class AppGraph(val context: Context) {
     private var listening = false
 
     /** Start recording online listening history (once the player is connected). */
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun startListening() {
         if (listening) return
         listening = true
         OnlineHistoryRecorder(playbackController, onlineStore, environments, catalog, libraryStore, appScope, accountKey = { online.accountKey.value }).start()
         appScope.launch(Dispatchers.Default) {
             var lastTrackId: app.podium.core.model.TrackId? = null
-            while (true) {
-                kotlinx.coroutines.delay(1_000L)
-                val snap = playbackController.snapshot.value
-                val item = snap.item ?: continue
-                if (snap.status !is app.podium.player.api.PlaybackStatus.Playing) continue
-                val src = item.trackId.sourceId.value
-                val category = when {
-                    src == "ytmusic" -> app.podium.insights.InsightsCategory.YT_MUSIC
-                    src == "soundcloud" -> app.podium.insights.InsightsCategory.SOUNDCLOUD
-                    src == "radio" -> app.podium.insights.InsightsCategory.RADIO
-                    src == "podcast" -> app.podium.insights.InsightsCategory.PODCASTS
-                    src == "quran" -> app.podium.insights.InsightsCategory.QURAN
-                    else -> app.podium.insights.InsightsCategory.MUSIC
+            playbackController.snapshot
+                .map { snap ->
+                    val item = snap.item
+                    val active: ListeningItem? = if (item != null && snap.status is app.podium.player.api.PlaybackStatus.Playing) {
+                        val src = item.trackId.sourceId.value
+                        val category = when {
+                            src == "ytmusic" -> app.podium.insights.InsightsCategory.YT_MUSIC
+                            src == "soundcloud" -> app.podium.insights.InsightsCategory.SOUNDCLOUD
+                            src == "radio" -> app.podium.insights.InsightsCategory.RADIO
+                            src == "podcast" -> app.podium.insights.InsightsCategory.PODCASTS
+                            src == "quran" -> app.podium.insights.InsightsCategory.QURAN
+                            else -> app.podium.insights.InsightsCategory.MUSIC
+                        }
+                        ListeningItem(item, category)
+                    } else {
+                        null
+                    }
+                    active
                 }
-                if (item.trackId != lastTrackId) {
-                    lastTrackId = item.trackId
-                    insightsRepository.recordItemOpened(
-                        category = category,
-                        itemKey = item.trackId.value,
-                        title = item.title,
-                        subtitle = item.artistDisplay,
-                    )
+                .distinctUntilChanged { old, new -> old?.item?.trackId == new?.item?.trackId }
+                .flatMapLatest { active: ListeningItem? ->
+                    if (active == null) {
+                        emptyFlow<Unit>()
+                    } else {
+                        flow<Unit> {
+                            val item = active.item
+                            val category = active.category
+                            if (item.trackId != lastTrackId) {
+                                lastTrackId = item.trackId
+                                insightsRepository.recordItemOpened(
+                                    category = category,
+                                    itemKey = item.trackId.value,
+                                    title = item.title,
+                                    subtitle = item.artistDisplay,
+                                )
+                            }
+                            var lastFlushAt = android.os.SystemClock.elapsedRealtime()
+                            try {
+                                while (true) {
+                                    kotlinx.coroutines.delay(15_000L)
+                                    val now = android.os.SystemClock.elapsedRealtime()
+                                    val delta = now - lastFlushAt
+                                    lastFlushAt = now
+                                    if (delta > 0) {
+                                        insightsRepository.addActiveTime(
+                                            category = category,
+                                            durationMs = delta,
+                                            itemKey = item.trackId.value,
+                                            title = item.title,
+                                            subtitle = item.artistDisplay,
+                                        )
+                                    }
+                                }
+                            } finally {
+                                // Flush the final partial interval on pause or track change.
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                val delta = now - lastFlushAt
+                                if (delta > 0) {
+                                    insightsRepository.addActiveTime(
+                                        category = category,
+                                        durationMs = delta,
+                                        itemKey = item.trackId.value,
+                                        title = item.title,
+                                        subtitle = item.artistDisplay,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-                insightsRepository.addActiveTime(
-                    category = category,
-                    durationMs = 1_000L,
-                    itemKey = item.trackId.value,
-                    title = item.title,
-                    subtitle = item.artistDisplay,
-                )
-            }
+                .collect { }
         }
     }
+
+    private data class ListeningItem(
+        val item: app.podium.player.api.NowPlayingItem,
+        val category: app.podium.insights.InsightsCategory,
+    )
+
     /** The phone's battery, for the battery LED (D-33). */
     val battery: StateFlow<BatteryLevel?> = BatteryMonitor.levels(context).stateIn(appScope, SharingStarted.Eagerly, null)
 
@@ -433,6 +488,7 @@ class AppGraph(val context: Context) {
         playbackController.pause()
         stickers.flush()
         localPlayback.release()
+        app.podium.ecosystem.MusicSyncServer.stop()
     }
 
     /** Where the music is heard and whether it's muted, for the status bar (D-52). */
@@ -474,6 +530,30 @@ class AppGraph(val context: Context) {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+    }
+
+    init {
+        // Publish Now Playing to the launcher Live Tile even when no UI is on screen.
+        appScope.launch {
+            playbackController.snapshot
+                .map { snap -> snap.item?.trackId to (snap.status is app.podium.player.api.PlaybackStatus.Playing) }
+                .distinctUntilChanged()
+                .collect { (_, playing) ->
+                    val item = playbackController.snapshot.value.item
+                    if (item == null) {
+                        app.podium.ecosystem.EcosystemClient.clearNowPlaying()
+                        return@collect
+                    }
+                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        app.podium.ecosystem.EcosystemClient.publishNowPlaying(
+                            context,
+                            item.title,
+                            item.artistDisplay,
+                            playing,
+                        )
+                    }
+                }
+        }
     }
 }
 

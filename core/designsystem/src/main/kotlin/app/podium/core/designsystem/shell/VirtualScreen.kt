@@ -534,11 +534,13 @@ private const val PauseDim = 0.12f
 
 enum class HomeMenuIconKind {
     Music,
+    MyMix,
     YtMusic,
     Radio,
     Podcasts,
     Quran,
     SoundCloud,
+    Spotify,
     YouTube,
     Gallery,
     Books,
@@ -775,6 +777,37 @@ fun HeaderDynamicMenuIcon(
                                 close()
                             }
                             drawPath(cloud, ink)
+                        }
+                        HomeMenuIconKind.MyMix -> {
+                            // 3 vertical equalizer/mix bars with dots
+                            val sw1 = 1.8.dp.toPx()
+                            val cap = androidx.compose.ui.graphics.StrokeCap.Round
+                            drawLine(ink, Offset(w * 0.22f, h * 0.24f), Offset(w * 0.22f, h * 0.78f), sw1, cap)
+                            drawLine(ink, Offset(w * 0.50f, h * 0.14f), Offset(w * 0.50f, h * 0.86f), sw1, cap)
+                            drawLine(ink, Offset(w * 0.78f, h * 0.30f), Offset(w * 0.78f, h * 0.74f), sw1, cap)
+                            drawCircle(ink, w * 0.08f, Offset(w * 0.22f, h * 0.38f))
+                            drawCircle(ink, w * 0.08f, Offset(w * 0.50f, h * 0.64f))
+                            drawCircle(ink, w * 0.08f, Offset(w * 0.78f, h * 0.44f))
+                        }
+                        HomeMenuIconKind.Spotify -> {
+                            // Circle + 3 curved sound-wave arcs
+                            drawCircle(ink, radius = w * 0.44f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                            val sw1 = 1.6.dp.toPx()
+                            val wave1 = androidx.compose.ui.graphics.Path().apply {
+                                moveTo(w * 0.25f, h * 0.37f)
+                                quadraticTo(w * 0.52f, h * 0.29f, w * 0.76f, h * 0.40f)
+                            }
+                            val wave2 = androidx.compose.ui.graphics.Path().apply {
+                                moveTo(w * 0.29f, h * 0.52f)
+                                quadraticTo(w * 0.51f, h * 0.45f, w * 0.71f, h * 0.54f)
+                            }
+                            val wave3 = androidx.compose.ui.graphics.Path().apply {
+                                moveTo(w * 0.33f, h * 0.66f)
+                                quadraticTo(w * 0.50f, h * 0.61f, w * 0.66f, h * 0.68f)
+                            }
+                            drawPath(wave1, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(width = sw1, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                            drawPath(wave2, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(width = sw1 * 0.9f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                            drawPath(wave3, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(width = sw1 * 0.8f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
                         }
                         HomeMenuIconKind.YouTube -> {
                             // Rounded TV screen + play triangle

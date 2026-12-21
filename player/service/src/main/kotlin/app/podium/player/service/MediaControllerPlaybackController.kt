@@ -52,18 +52,21 @@ class MediaControllerPlaybackController(
     private val _queue = MutableStateFlow(QueueView())
     override val queue: StateFlow<QueueView> = _queue.asStateFlow()
 
-    private val connected = CompletableDeferred<MediaController>()
+    private var connected = CompletableDeferred<MediaController>()
     private var controller: MediaController? = null
     private var sessionExtras: Bundle = Bundle.EMPTY
     private var readyMediaId: String? = null
     private var lastPauseReason = PauseReason.USER
 
     private var connecting = false
+    private var connectJob: kotlinx.coroutines.Job? = null
 
     fun connect() {
         if (connecting || controller != null) return
         connecting = true
-        scope.launch {
+        val pending = CompletableDeferred<MediaController>()
+        connected = pending
+        connectJob = scope.launch {
             try {
                 val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
                 val built = MediaController.Builder(context, token)
@@ -75,6 +78,10 @@ class MediaControllerPlaybackController(
                     })
                     .buildAsync()
                     .await()
+                if (!connecting) {
+                    built.release()
+                    return@launch
+                }
                 controller = built
                 sessionExtras = built.sessionExtras
                 built.addListener(object : Player.Listener {
@@ -89,22 +96,31 @@ class MediaControllerPlaybackController(
                         }
                     }
                 })
-                connected.complete(built)
+                pending.complete(built)
                 publish()
             } catch (t: Throwable) {
                 connecting = false
+                pending.completeExceptionally(t)
                 Log.e(TAG, "Could not connect to the playback service", t)
             }
         }
     }
 
     fun release() {
+        connecting = false
+        connectJob?.cancel()
+        connectJob = null
         controller?.release()
         controller = null
+        connected.cancel()
+        connected = CompletableDeferred()
     }
 
     private fun withController(block: (MediaController) -> Unit) {
-        controller?.let(block) ?: scope.launch { block(connected.await()) }
+        controller?.let(block) ?: scope.launch {
+            val c = runCatching { connected.await() }.getOrNull() ?: return@launch
+            block(c)
+        }
     }
 
     private fun send(action: String, args: Bundle) = withController { c ->

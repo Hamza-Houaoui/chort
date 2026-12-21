@@ -125,9 +125,11 @@ enum class TapeSource(
     val formulation: String,
 ) {
     LOCAL("Local Mixtape", Color(0xFF3A3D44), "CH 90", "TYPE I  NORMAL"),
+    MY_MIX("My Mix", Color(0xFF6B3FA0), "MX ∞", "TYPE IV  MIX"),
     PLAYLISTS("Playlists", Color(0xFFDCD5C7), "PL 90", "TYPE II  CrO₂"),
     DOWNLOADS("MP3 Downloads", Color(0xFF8C6F39), "DL 90", "TYPE IV  METAL"),
     YT_MUSIC("YouTube Music", Color(0xFFB8322A), "YT ∞", "TYPE II  HIGH"),
+    SPOTIFY("Spotify", Color(0xFF1DB954), "SP ∞", "TYPE II  CrO₂"),
     SOUNDCLOUD("SoundCloud", Color(0xFFD95B26), "SC ∞", "TYPE II  HIGH"),
     RADIO("FM Radio", Color(0xFF236B6E), "FM ∞", "STEREO  TUNER"),
 }
@@ -203,6 +205,7 @@ data class CassetteReadout(
     val volume: Float,
     val keySounds: Boolean,
     val haptics: Boolean,
+    val phonesConnected: Boolean = false,
 ) {
     val progress: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0.35f
@@ -577,10 +580,15 @@ internal fun SlideSwitch(
     val pos by animateFloatAsState(if (on) 0f else 1f, spring(dampingRatio = 0.7f, stiffness = 1600f), label = "slide")
     val measurer = rememberTextMeasurer()
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        BasicText(caption, style = EngravedCaps.copy(fontSize = 8.sp, color = Color(0xFF2E3034)))
+        BasicText(
+            caption,
+            style = EngravedCaps.copy(fontSize = 6.5.sp, letterSpacing = 0.6.sp, color = Color(0xFF2E3034)),
+            maxLines = 1,
+            softWrap = false,
+        )
         Canvas(
             Modifier
-                .size(46.dp, height)
+                .size(38.dp, height)
                 .semantics {
                     role = Role.Switch
                     contentDescription = caption
@@ -595,12 +603,12 @@ internal fun SlideSwitch(
                 },
         ) {
             val small = TextStyle(fontSize = 7.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E3034))
-            val trackW = size.width * 0.38f
-            val x = size.width - trackW - 2f
+            val trackW = size.width * 0.42f
             val top = 4f
             val trackH = size.height - 8f
             val onL = measurer.measure(onLabel, small)
             val offL = measurer.measure(offLabel, small)
+            val x = (maxOf(onL.size.width, offL.size.width) + 3f).coerceAtMost(size.width - trackW)
             drawText(onL, topLeft = Offset(0f, top + trackH * 0.18f - onL.size.height / 2f))
             drawText(offL, topLeft = Offset(0f, top + trackH * 0.82f - offL.size.height / 2f))
             drawRoundRect(Color.White.copy(alpha = 0.6f), Offset(x, top + 1.5f), Size(trackW, trackH), CornerRadius(4f))
@@ -704,6 +712,59 @@ internal fun VolumeSlider(volume: Float, onVolume: (Float) -> Unit, modifier: Mo
 }
 
 @Composable
+internal fun HorizontalVolumeSlider(volume: Float, onVolume: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val current by rememberUpdatedState(volume)
+    val set by rememberUpdatedState(onVolume)
+    Canvas(
+        modifier
+            .semantics {
+                contentDescription = "Volume"
+                progressBarRangeInfo = ProgressBarRangeInfo(current, 0f..1f)
+                setProgress { set(it.coerceIn(0f, 1f)); true }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures { change, drag ->
+                    change.consume()
+                    set((current + drag.x / (size.width * 0.85f).coerceAtLeast(1f)).coerceIn(0f, 1f))
+                }
+            },
+    ) {
+        val ink = Color(0xFF34363B)
+        val left = 6f
+        val right = (size.width - 6f).coerceAtLeast(left + 16f)
+        val trackH = (size.height * 0.16f).coerceAtLeast(2.5f)
+        val ys = listOf(size.height * 0.34f, size.height * 0.64f)
+        for (i in 0..10) {
+            val x = left + (right - left) * i / 10f
+            drawLine(ink, Offset(x, 1f), Offset(x, if (i % 5 == 0) size.height * 0.18f else size.height * 0.11f), 1.1f)
+        }
+        ys.forEach { cy ->
+            drawRoundRect(
+                Color(0xFF0B0B0C),
+                Offset(left, cy - trackH / 2f),
+                Size(right - left, trackH),
+                CornerRadius(2f),
+            )
+        }
+        val nubW = (size.width * 0.18f).coerceIn(14f, 24f)
+        val nx = (left + (right - left) * current - nubW / 2f).coerceIn(left, right - nubW)
+        val top = size.height * 0.18f
+        val bottom = size.height * 0.90f
+        drawRoundRect(Color.Black.copy(alpha = 0.4f), Offset(nx + 2f, top + 2f), Size(nubW, bottom - top), CornerRadius(3f))
+        drawRoundRect(
+            Brush.verticalGradient(listOf(Color(0xFFF2F3F5), Color(0xFFA6A9AE), Color(0xFFE2E4E7), Color(0xFF9EA1A6)), top, bottom),
+            Offset(nx, top),
+            Size(nubW, bottom - top),
+            CornerRadius(3f),
+        )
+        for (i in 1..4) {
+            val x = nx + nubW * i / 5f
+            drawLine(Color.Black.copy(alpha = 0.28f), Offset(x, top + 2f), Offset(x, bottom - 2f), 1f)
+        }
+    }
+}
+
+@Composable
 internal fun HotlineButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val action by rememberUpdatedState(onClick)
     val view = LocalView.current
@@ -756,12 +817,23 @@ internal fun MicGrille(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun PhonesJack(modifier: Modifier = Modifier) {
+internal fun PhonesJack(modifier: Modifier = Modifier, connected: Boolean = false) {
     Canvas(modifier) {
         val r = size.minDimension / 2f
-        drawCircle(Brush.radialGradient(listOf(Color(0xFFE6E8EB), Color(0xFF8E9196)), center, r), r)
-        drawCircle(Color(0xFF050505), r * 0.62f)
-        drawCircle(Color(0xFF2A2B2E), r * 0.3f)
+        if (connected) {
+            drawCircle(
+                Brush.radialGradient(listOf(Color(0xAA2BFF6E), Color.Transparent), center, r * 1.45f),
+                r * 1.45f,
+            )
+            drawCircle(Brush.radialGradient(listOf(Color(0xFFB8FFD0), Color(0xFF22B854)), center, r), r)
+            drawCircle(Color(0xFF0A2413), r * 0.62f)
+            drawCircle(Color(0xFF4DFF88), r * 0.38f)
+            drawCircle(Color.White.copy(alpha = 0.75f), r * 0.14f, center - Offset(r * 0.14f, r * 0.14f))
+        } else {
+            drawCircle(Brush.radialGradient(listOf(Color(0xFFE6E8EB), Color(0xFF8E9196)), center, r), r)
+            drawCircle(Color(0xFF050505), r * 0.62f)
+            drawCircle(Color(0xFF2A2B2E), r * 0.3f)
+        }
     }
 }
 
@@ -794,11 +866,11 @@ internal fun TransportKeys(
             modifier = play,
             height = keyHeight,
             captionColor = cc,
-            accent = true,
+            accent = transport == TapeTransport.PLAYING,
         )
         DeckKey(KeySymbol.FF, "FF", latched = transport == TapeTransport.FAST_FORWARDING, onPress = onFastForward, modifier = k, height = keyHeight, captionColor = cc)
-        DeckKey(KeySymbol.PAUSE, "PAUSE", latched = transport == TapeTransport.PAUSED, onPress = onPause, modifier = k, height = keyHeight, captionColor = cc, mark = Color(0xFF3E9C5A))
-        DeckKey(KeySymbol.STOP, "STOP·EJECT", latched = false, onPress = onStop, modifier = k, height = keyHeight, captionColor = cc, mark = Color(0xFFC8352B))
+        DeckKey(KeySymbol.PAUSE, "PAUSE", latched = transport == TapeTransport.PAUSED, onPress = onPause, modifier = k, height = keyHeight, captionColor = cc)
+        DeckKey(KeySymbol.STOP, "STOP·EJECT", latched = false, onPress = onStop, modifier = k, height = keyHeight, captionColor = cc, mark = if (transport == TapeTransport.STOPPED) Color(0xFFC8352B) else null)
     }
     if (vertical) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -816,7 +888,7 @@ internal fun TransportKeys(
 
 @Composable
 internal fun DeckKey(
-    symbol: KeySymbol,
+    symbol: KeySymbol?,
     caption: String,
     latched: Boolean,
     onPress: () -> Unit,
@@ -843,8 +915,9 @@ internal fun DeckKey(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         BasicText(
             caption,
-            style = EngravedCaps.copy(color = captionColor, fontSize = 8.sp, letterSpacing = 1.sp, textAlign = TextAlign.Center),
+            style = EngravedCaps.copy(color = captionColor, fontSize = 7.sp, letterSpacing = 0.6.sp, textAlign = TextAlign.Center),
             maxLines = 1,
+            softWrap = false,
         )
         Spacer(Modifier.height(4.dp))
         Canvas(
@@ -872,7 +945,7 @@ internal fun DeckKey(
     }
 }
 
-private fun DrawScope.drawKey(symbol: KeySymbol, depth: Float, accent: Boolean, latched: Boolean, mark: Color?) {
+private fun DrawScope.drawKey(symbol: KeySymbol?, depth: Float, accent: Boolean, latched: Boolean, mark: Color?) {
     val w = size.width
     val h = size.height
     val travel = h * 0.16f
@@ -910,7 +983,11 @@ private fun DrawScope.drawKey(symbol: KeySymbol, depth: Float, accent: Boolean, 
     val c = Offset(w / 2f, top + faceH * 0.48f)
     val s = minOf(w, faceH) * 0.16f
     val ink = if (accent && latched) DeckColors.AccentDeep else DeckColors.Engrave
-    drawKeySymbol(symbol, c, s, ink)
+    if (symbol != null) {
+        drawKeySymbol(symbol, c, s, ink)
+    } else {
+        drawCircle(ink, s * 0.55f, c, style = Stroke(s * 0.32f))
+    }
 }
 
 internal fun DrawScope.drawKeySymbol(symbol: KeySymbol, c: Offset, s: Float, ink: Color) {
@@ -1057,7 +1134,179 @@ internal fun TapeCounter(reels: ReelMotion, modifier: Modifier = Modifier, digit
 }
 
 @Composable
-internal fun StatusLed(transport: TapeTransport, modifier: Modifier = Modifier, caption: String = "OPERATE") {
+internal fun DurationDrum(
+    positionMs: Long,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+    digitWidth: Dp = 10.dp,
+) {
+    val measurer = rememberTextMeasurer()
+    val remSec = if (durationMs > 0L) ((durationMs - positionMs).coerceAtLeast(0L) / 1000.0) else -1.0
+    Canvas(modifier.size(digitWidth * 5 + 8.dp, digitWidth * 1.45f + 6.dp)) {
+        val pad = 3.dp.toPx()
+        val dw = (size.width - pad * 2) / 5f
+        val dh = size.height - pad * 2
+        drawRoundRect(Color(0xFF0A0A0B), cornerRadius = CornerRadius(4.dp.toPx()))
+        val style = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = (dh * 0.62f).toSp(), color = Color(0xFFF3EFE6))
+
+        fun drawStaticCell(index: Int, ch: String) {
+            val x = pad + index * dw
+            drawRect(Color(0xFF17171A), Offset(x + 1f, pad), Size(dw - 2f, dh))
+            val l = measurer.measure(ch, style)
+            drawText(l, topLeft = Offset(x + (dw - l.size.width) / 2f, pad + (dh - l.size.height) / 2f))
+        }
+
+        fun drawRollingCell(index: Int, digit: Int, roll: Float, base: Int = 10) {
+            val x = pad + index * dw
+            drawRect(Color(0xFF17171A), Offset(x + 1f, pad), Size(dw - 2f, dh))
+            clipRect(x + 1f, pad, x + dw - 1f, pad + dh) {
+                for (delta in -1..1) {
+                    val d = ((digit + delta) % base + base) % base
+                    val l = measurer.measure(d.toString(), style)
+                    val y = pad + (dh - l.size.height) / 2f + (delta + roll) * dh
+                    drawText(l, topLeft = Offset(x + (dw - l.size.width) / 2f, y))
+                }
+            }
+        }
+
+        if (remSec < 0.0) {
+            val fallback = "--:--"
+            for (i in 0 until 5) drawStaticCell(i, fallback[i].toString())
+        } else {
+            val totalInt = floor(remSec).toInt().coerceAtLeast(0)
+            val frac = (1.0 - (remSec - totalInt)).toFloat().coerceIn(0f, 1f) // 0 -> 1 as second ticks down
+            val mins = (totalInt / 60).coerceAtMost(99)
+            val secs = totalInt % 60
+            val sOnes = secs % 10
+            val sTens = secs / 10
+            val mOnes = mins % 10
+            val mTens = mins / 10
+
+            // Smooth rolling drum: ones of seconds rolls continuously; higher digits roll in the last 0.25s before carry
+            val sOnesRoll = frac
+            val sTensRoll = if (sOnes == 0 && frac > 0.75f) (frac - 0.75f) / 0.25f else 0f
+            val mOnesRoll = if (secs == 0 && frac > 0.75f) (frac - 0.75f) / 0.25f else 0f
+            val mTensRoll = if (secs == 0 && mOnes == 0 && frac > 0.75f) (frac - 0.75f) / 0.25f else 0f
+
+            drawRollingCell(0, mTens, mTensRoll, 10)
+            drawRollingCell(1, mOnes, mOnesRoll, 10)
+            drawStaticCell(2, ":")
+            drawRollingCell(3, sTens, sTensRoll, 6)
+            drawRollingCell(4, sOnes, sOnesRoll, 10)
+        }
+
+        for (i in 0 until 5) {
+            val x = pad + i * dw
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.85f),
+                    0.3f to Color.Transparent,
+                    0.7f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.85f),
+                    startY = pad,
+                    endY = pad + dh,
+                ),
+                Offset(x + 1f, pad),
+                Size(dw - 2f, dh),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TapeSourceIcon(tape: TapeSource, tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = (w * 0.11f).coerceAtLeast(1.4f)
+        when (tape) {
+            TapeSource.LOCAL -> {
+                val p = Path().apply {
+                    moveTo(w * 0.10f, h * 0.28f)
+                    lineTo(w * 0.42f, h * 0.28f)
+                    lineTo(w * 0.52f, h * 0.40f)
+                    lineTo(w * 0.90f, h * 0.40f)
+                    lineTo(w * 0.90f, h * 0.82f)
+                    lineTo(w * 0.10f, h * 0.82f)
+                    close()
+                }
+                drawPath(p, tint, style = Stroke(sw, cap = StrokeCap.Round))
+            }
+            TapeSource.MY_MIX -> {
+                drawLine(tint, Offset(w * 0.22f, h * 0.24f), Offset(w * 0.22f, h * 0.78f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.50f, h * 0.14f), Offset(w * 0.50f, h * 0.86f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.78f, h * 0.30f), Offset(w * 0.78f, h * 0.74f), sw, StrokeCap.Round)
+                drawCircle(tint, w * 0.10f, Offset(w * 0.22f, h * 0.38f))
+                drawCircle(tint, w * 0.10f, Offset(w * 0.50f, h * 0.64f))
+                drawCircle(tint, w * 0.10f, Offset(w * 0.78f, h * 0.44f))
+            }
+            TapeSource.PLAYLISTS -> {
+                drawLine(tint, Offset(w * 0.12f, h * 0.26f), Offset(w * 0.88f, h * 0.26f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.12f, h * 0.50f), Offset(w * 0.88f, h * 0.50f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.12f, h * 0.74f), Offset(w * 0.62f, h * 0.74f), sw, StrokeCap.Round)
+                drawCircle(tint, w * 0.11f, Offset(w * 0.80f, h * 0.74f))
+            }
+            TapeSource.DOWNLOADS -> {
+                drawLine(tint, Offset(w * 0.50f, h * 0.14f), Offset(w * 0.50f, h * 0.64f), sw, StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(w * 0.28f, h * 0.46f)
+                    lineTo(w * 0.50f, h * 0.68f)
+                    lineTo(w * 0.72f, h * 0.46f)
+                }
+                drawPath(arrow, tint, style = Stroke(sw, cap = StrokeCap.Round))
+                drawLine(tint, Offset(w * 0.16f, h * 0.84f), Offset(w * 0.84f, h * 0.84f), sw, StrokeCap.Round)
+            }
+            TapeSource.YT_MUSIC -> {
+                drawCircle(tint, w * 0.42f, Offset(w * 0.5f, h * 0.5f), style = Stroke(sw))
+                val tri = Path().apply {
+                    moveTo(w * 0.41f, h * 0.32f)
+                    lineTo(w * 0.70f, h * 0.50f)
+                    lineTo(w * 0.41f, h * 0.68f)
+                    close()
+                }
+                drawPath(tri, tint)
+            }
+            TapeSource.SPOTIFY -> {
+                drawCircle(tint, w * 0.43f, Offset(w * 0.5f, h * 0.5f), style = Stroke(sw))
+                for (i in 0..2) {
+                    val y = h * (0.37f + i * 0.14f)
+                    val span = w * (0.28f - i * 0.04f)
+                    val arc = Path().apply {
+                        moveTo(w * 0.5f - span, y)
+                        quadraticTo(w * 0.5f, y - h * 0.08f, w * 0.5f + span, y + h * 0.02f)
+                    }
+                    drawPath(arc, tint, style = Stroke(sw * 0.85f, cap = StrokeCap.Round))
+                }
+            }
+            TapeSource.SOUNDCLOUD -> {
+                val cloud = Path().apply {
+                    moveTo(w * 0.24f, h * 0.74f)
+                    lineTo(w * 0.78f, h * 0.74f)
+                    cubicTo(w * 0.92f, h * 0.74f, w * 0.92f, h * 0.48f, w * 0.75f, h * 0.48f)
+                    cubicTo(w * 0.72f, h * 0.26f, w * 0.42f, h * 0.24f, w * 0.36f, h * 0.44f)
+                    cubicTo(w * 0.16f, h * 0.44f, w * 0.10f, h * 0.74f, w * 0.24f, h * 0.74f)
+                    close()
+                }
+                drawPath(cloud, tint)
+            }
+            TapeSource.RADIO -> {
+                drawLine(tint, Offset(w * 0.26f, h * 0.36f), Offset(w * 0.74f, h * 0.14f), sw, StrokeCap.Round)
+                drawRoundRect(tint, Offset(w * 0.12f, h * 0.36f), Size(w * 0.76f, h * 0.48f), CornerRadius(w * 0.10f), style = Stroke(sw))
+                drawCircle(tint, w * 0.11f, Offset(w * 0.33f, h * 0.60f))
+                drawLine(tint, Offset(w * 0.54f, h * 0.54f), Offset(w * 0.76f, h * 0.54f), sw * 0.85f, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.54f, h * 0.68f), Offset(w * 0.76f, h * 0.68f), sw * 0.85f, StrokeCap.Round)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StatusLed(
+    transport: TapeTransport,
+    modifier: Modifier = Modifier,
+    caption: String = "OPERATE",
+    captionColor: Color = DeckColors.Engrave,
+) {
     val blink = rememberInfiniteTransition(label = "led")
     val slow by blink.animateFloat(0f, 1f, infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart), label = "slow")
     val on = when (transport) {
@@ -1074,7 +1323,12 @@ internal fun StatusLed(transport: TapeTransport, modifier: Modifier = Modifier, 
             drawCircle(DeckColors.Led.copy(alpha = on), r * 0.42f)
             drawCircle(Color.White.copy(alpha = 0.25f + 0.5f * on), r * 0.14f, center - Offset(r * 0.14f, r * 0.14f))
         }
-        BasicText(caption, style = EngravedCaps.copy(fontSize = 7.sp, letterSpacing = 1.sp))
+        BasicText(
+            caption,
+            style = EngravedCaps.copy(color = captionColor, fontSize = 5.5.sp, letterSpacing = 0.5.sp),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -1143,8 +1397,8 @@ internal fun VuMeter(transport: TapeTransport, modifier: Modifier = Modifier, ch
                 size = Size((w - inset * 2).coerceAtLeast(1f), (h - inset * 2).coerceAtLeast(1f)),
             )
         }
-        val radius = minOf(h * 0.82f, w * 0.5f).coerceAtLeast(8f)
-        val pivot = Offset(w / 2f, h * 0.28f + radius)
+        val radius = minOf(h * 0.74f, w * 0.37f).coerceAtLeast(8f)
+        val pivot = Offset(w / 2f, h * 0.32f + radius)
         val start = -138f
         val sweep = 96f
         fun angleAt(d: Float) = (start + sweep * d) * (PI / 180.0).toFloat()
@@ -1433,7 +1687,7 @@ private fun DrawScope.drawLabel(ui: CassetteReadout, palette: LabelPalette, meas
     text("A", 12.75f, 14.4f, 3.6f, 5f, print)
     val title = ui.title.ifBlank { ui.source.label }
     val line = listOf(title, ui.artist).filter { it.isNotBlank() }.joinToString("  —  ")
-    text(line, 17.5f, 13.0f, 4.6f, 71f, hand)
+    text(line, 17.5f, 14.3f, 3.1f, 71f, hand)
 
     val tag = TextStyle(fontFamily = FontFamily.SansSerif, color = if (art != null) Color.White else ink, fontWeight = FontWeight.Black)
     text(ui.source.badge, 77f, 44.2f, 2.5f, 16f, tag)

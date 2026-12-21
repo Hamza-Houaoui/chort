@@ -129,6 +129,31 @@ interface DeviceSettingsRepository {
 
     fun setFoldmanHaptics(enabled: Boolean) {}
 
+    /** Linux Terminal TUI (ncmpcpp + cava) full-screen retro mode. */
+    val terminalMode: StateFlow<Boolean> get() = Off
+
+    fun setTerminalMode(enabled: Boolean) {}
+
+    /** Selected Terminal TUI theme id (MATRIX, AMBER, TOKYO, GRUVBOX). */
+    val terminalTheme: StateFlow<String> get() = DefaultTerminalTheme
+
+    fun setTerminalTheme(themeId: String) {}
+
+    /** Windows Phone 8.1 Xbox Music / Metro UI full-screen mode. */
+    val winPhoneMode: StateFlow<Boolean> get() = Off
+
+    fun setWinPhoneMode(enabled: Boolean) {}
+
+    /** Windows Phone 8.1 accent color ARGB (defaults to Metro Cyan #1BA1E2). */
+    val winPhoneAccent: StateFlow<Int> get() = DefaultWinPhoneAccent
+
+    fun setWinPhoneAccent(argb: Int) {}
+
+    /** Windows Phone 8.1 OLED dark (true) vs light (false) theme. */
+    val winPhoneDark: StateFlow<Boolean> get() = On
+
+    fun setWinPhoneDark(dark: Boolean) {}
+
     /** Interface language (Arabic, English, French, Turkish, Russian, or System Default). */
     val language: StateFlow<AppLanguage> get() = DefaultLang
 
@@ -148,6 +173,8 @@ private val Off: StateFlow<Boolean> = MutableStateFlow(false)
 private val On: StateFlow<Boolean> = MutableStateFlow(true)
 private val DefaultLang: StateFlow<AppLanguage> = MutableStateFlow(AppLanguage.SYSTEM)
 private val DefaultWinampSkin: StateFlow<String> = MutableStateFlow("asset:base-2.91.wsz")
+private val DefaultWinPhoneAccent: StateFlow<Int> = MutableStateFlow(0xFF1BA1E2.toInt())
 private val DefaultFoldmanFinish: StateFlow<String> = MutableStateFlow("BLUE_TPS_L2")
+private val DefaultTerminalTheme: StateFlow<String> = MutableStateFlow("MATRIX")
 private val DefaultNowPlayingStyle: StateFlow<app.podium.core.designsystem.shell.NowPlayingStyle> =
     MutableStateFlow(app.podium.core.designsystem.shell.NowPlayingStyle.MODERN)

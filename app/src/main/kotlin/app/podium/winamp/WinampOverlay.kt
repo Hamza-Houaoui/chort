@@ -88,6 +88,7 @@ import app.podium.player.api.QueueEntry
 import app.podium.player.api.QueueView
 import app.podium.player.api.RepeatMode
 import app.podium.radio.RadioCategory
+import app.podium.spotify.toPodiumTrack
 import app.podium.winamp.WinampTextFont.drawWinampText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.firstOrNull
@@ -296,8 +297,6 @@ fun WinampFullScreenOverlay(
     BackHandler {
         if (dialog != WinampDialog.NONE) {
             dialog = WinampDialog.NONE
-        } else {
-            graph.deviceSettings.setWinampMode(false)
         }
     }
 
@@ -1999,7 +1998,7 @@ private fun WinampRemoveModal(
     }
 }
 
-private enum class AddTab(val label: String) { SONGS("SONGS"), PLAYLISTS("LISTS"), DOWNLOADS("MP3 DL"), YT_LIKES("ONLINE"), RADIO("RADIO") }
+private enum class AddTab(val label: String) { SONGS("SONGS"), MY_MIX("MY MIX"), PLAYLISTS("LISTS"), DOWNLOADS("MP3 DL"), YT_LIKES("YT"), SPOTIFY("SPOTIFY"), RADIO("RADIO") }
 
 @Composable
 private fun WinampAddMusicModal(
@@ -2018,13 +2017,32 @@ private fun WinampAddMusicModal(
     val downloads by graph.downloads.completedTracks.collectAsStateWithLifecycle()
 
     var ytLikes by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var radios by remember { mutableStateOf(graph.radioRepository.favorites.value + graph.radioRepository.recents.value) }
+    var spTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var myMixTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    val favoriteRadios by graph.radioRepository.favorites.collectAsStateWithLifecycle()
 
     LaunchedEffect(tab) {
-        if (tab == AddTab.YT_LIKES && ytLikes.isEmpty()) {
+        if (tab == AddTab.MY_MIX && myMixTracks.isEmpty()) {
+            myMixTracks = runCatching { app.podium.mymix.loadMyMixCombined(graph) }.getOrDefault(emptyList())
+        } else if (tab == AddTab.YT_LIKES && ytLikes.isEmpty()) {
             ytLikes = runCatching { graph.online.likedTracks.firstOrNull().orEmpty() }.getOrDefault(emptyList())
-        } else if (tab == AddTab.RADIO && radios.isEmpty()) {
-            radios = runCatching { graph.radioRepository.loadCategory(RadioCategory.TUNISIA) }.getOrDefault(emptyList())
+        } else if (tab == AddTab.SPOTIFY && spTracks.isEmpty()) {
+            if (graph.spotifyRepository.isSignedIn.value) {
+                runCatching { graph.spotifyRepository.loadLikedSongs() }
+            }
+            val likes = graph.spotifyRepository.likedTracks.value.map { it.toPodiumTrack() }
+            spTracks = if (likes.isNotEmpty()) likes else {
+                val res = runCatching { graph.spotifyRepository.search("top hits", types = listOf("track")) }.getOrNull()
+                res?.tracks?.items.orEmpty().filter { it.id.isNotBlank() }.map { it.toPodiumTrack() }
+            }
+        }
+    }
+
+    LaunchedEffect(tab, query) {
+        if (tab == AddTab.SPOTIFY && query.trim().length >= 2) {
+            delay(320)
+            val res = runCatching { graph.spotifyRepository.search(query.trim(), types = listOf("track")) }.getOrNull()
+            spTracks = res?.tracks?.items.orEmpty().filter { it.id.isNotBlank() }.map { it.toPodiumTrack() }
         }
     }
 
@@ -2085,20 +2103,22 @@ private fun WinampAddMusicModal(
 
             Spacer(Modifier.height(6.dp))
 
-            val activeTracks: List<Track> = remember(tab, localSongs, downloads, ytLikes, query) {
+            val activeTracks: List<Track> = remember(tab, localSongs, myMixTracks, downloads, ytLikes, spTracks, query) {
                 val raw = when (tab) {
                     AddTab.SONGS -> localSongs
+                    AddTab.MY_MIX -> myMixTracks
                     AddTab.DOWNLOADS -> downloads
                     AddTab.YT_LIKES -> ytLikes
+                    AddTab.SPOTIFY -> spTracks
                     else -> emptyList()
                 }
-                if (query.isBlank()) raw else raw.filter {
+                if (query.isBlank() || tab == AddTab.SPOTIFY) raw else raw.filter {
                     it.title.contains(query, ignoreCase = true) ||
                         it.artists.any { a -> a.name.contains(query, ignoreCase = true) }
                 }
             }
 
-            if (tab == AddTab.SONGS || tab == AddTab.DOWNLOADS || tab == AddTab.YT_LIKES) {
+            if (tab == AddTab.SONGS || tab == AddTab.MY_MIX || tab == AddTab.DOWNLOADS || tab == AddTab.YT_LIKES || tab == AddTab.SPOTIFY) {
                 if (activeTracks.isNotEmpty()) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(modifier = Modifier.weight(1f)) {
@@ -2206,7 +2226,8 @@ private fun WinampAddMusicModal(
                     }
                 }
             } else if (tab == AddTab.RADIO) {
-                val filteredStations = radios.distinctBy { it.id }.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+                val queueStations = favoriteRadios.distinctBy { it.id }
+                val filteredStations = queueStations.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2215,15 +2236,25 @@ private fun WinampAddMusicModal(
                         .border(1.dp, WinampBevelLight)
                         .padding(4.dp),
                 ) {
+                    if (filteredStations.isEmpty()) {
+                        item {
+                            BasicText(
+                                text = "No favorite FM stations yet.",
+                                style = TextStyle(color = WinampGreen.copy(alpha = 0.7f), fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                                modifier = Modifier.padding(8.dp),
+                            )
+                        }
+                    }
                     itemsIndexed(filteredStations, key = { _, st -> st.id }) { idx, st ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    graph.radioRepository.rememberStations(listOf(st))
-                                    val t = st.toPodiumTrack()
-                                    graph.catalog.remember(listOf(t))
-                                    controller.playContext(listOf(t.id), 0, st.name)
+                                    val startIndex = queueStations.indexOfFirst { it.id == st.id }.coerceAtLeast(0)
+                                    graph.radioRepository.rememberStations(queueStations)
+                                    val tracks = queueStations.map { it.toPodiumTrack() }
+                                    graph.catalog.remember(tracks)
+                                    controller.playContext(tracks.map { it.id }, startIndex, "FM Favorites")
                                     onFlash("RADIO: ${st.name}")
                                     onDismiss()
                                 }

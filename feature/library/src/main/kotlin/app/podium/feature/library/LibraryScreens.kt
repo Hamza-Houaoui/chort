@@ -82,6 +82,10 @@ fun HomeScreen(
     onQuran: (() -> Unit)? = null,
     /** SoundCloud: direct streaming, likes, playlists, stream & charts. */
     onSoundCloud: (() -> Unit)? = null,
+    /** Spotify: YumaPlayer catalog, Home Feed, Liked Songs, Playlists & Search. */
+    onSpotify: (() -> Unit)? = null,
+    /** My Mix: unified Library, Home Mix, and Offline Downloads across YT, Spotify, SoundCloud & Local. */
+    onMyMix: (() -> Unit)? = null,
     /** YouTube: ad-blocked browser with background playback. */
     onYouTube: (() -> Unit)? = null,
     /** Gallery: Iris Gallery & TeleDrop Cover Flow photo/video browser and editor. */
@@ -112,9 +116,11 @@ fun HomeScreen(
         actions.forEach { add(MenuEntry(it.note, MenuPreview.None, { onSourceAction(it.action) }, leading = PodiumSymbol.Lock, chevron = false)) }
         if (nowPlayingActive) add(MenuEntry(strings.nowPlaying, MenuPreview.Artwork(listOfNotNull(nowPlayingArtwork)), onNowPlaying))
         add(MenuEntry(strings.music, MenuPreview.Artwork(art), onMusic))
+        if (onMyMix != null) add(MenuEntry("My Mix", MenuPreview.Instrument, onMyMix))
         if (onOnline != null) add(MenuEntry(strings.online, if (onlineArtwork.isEmpty()) MenuPreview.None else MenuPreview.Carousel(onlineArtwork), onOnline))
         if (onYouTube != null) add(MenuEntry(strings.youTube, MenuPreview.YouTubeLogo, onYouTube))
         if (onSoundCloud != null) add(MenuEntry(strings.soundCloud, MenuPreview.Instrument, onSoundCloud))
+        if (onSpotify != null) add(MenuEntry("Spotify", MenuPreview.Instrument, onSpotify))
         if (onRadio != null) add(MenuEntry(strings.radio, MenuPreview.Instrument, onRadio))
         if (onLifestyle != null) {
             add(MenuEntry(strings.lifestyle, MenuPreview.Instrument, onLifestyle))
@@ -163,14 +169,19 @@ fun ToolsScreen(
     onVoiceMemos: () -> Unit,
     onListenTogether: () -> Unit,
     listenTogetherValue: String? = null,
+    onEcosystemSync: (() -> Unit)? = null,
+    ecosystemSyncValue: String? = null,
 ) {
     val strings = LocalAppStrings.current
-    val entries = listOf(
-        MenuEntry(strings.gallery, MenuPreview.Instrument, onGallery),
-        MenuEntry(strings.clock, MenuPreview.Instrument, onClock),
-        MenuEntry(strings.voiceMemos, MenuPreview.VoiceMemoLogo, onVoiceMemos),
-        MenuEntry(strings.listenTogether, MenuPreview.Instrument, onListenTogether, value = listenTogetherValue),
-    )
+    val entries = buildList {
+        add(MenuEntry(strings.gallery, MenuPreview.Instrument, onGallery))
+        add(MenuEntry(strings.clock, MenuPreview.Instrument, onClock))
+        add(MenuEntry(strings.voiceMemos, MenuPreview.VoiceMemoLogo, onVoiceMemos))
+        add(MenuEntry(strings.listenTogether, MenuPreview.Instrument, onListenTogether, value = listenTogetherValue))
+        if (onEcosystemSync != null) {
+            add(MenuEntry("Ecosystem Sync", MenuPreview.Instrument, onEcosystemSync, value = ecosystemSyncValue))
+        }
+    }
     PaperMenu(entries, "tools")
 }
 

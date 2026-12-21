@@ -5,7 +5,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class TogetherProtocolTest {
 
     @Test
@@ -51,16 +54,17 @@ class TogetherProtocolTest {
     @Test
     fun `Wire encodes and decodes Prism protocol messages`() {
         val welcome = Msg.Welcome(
-            v = Msg.VERSION,
             hostName = "Podium · Pixel",
             state = Msg.State(
-                song = WireSong(id = "dQw4w9WgXcQ", title = "Song A"),
-                queue = listOf(WireSong(id = "9bZkp7q19f0", title = "Song B")),
+                songs = listOf(
+                    WireSong(id = "dQw4w9WgXcQ", title = "Song A"),
+                    WireSong(id = "9bZkp7q19f0", title = "Song B"),
+                ),
                 playing = true,
                 positionMs = 42_500L,
-                atMs = 100_000L,
-                peers = listOf("Galaxy"),
-                guestsControl = true,
+                sentAt = 100_000L,
+                guests = listOf("Galaxy"),
+                canControl = true,
             ),
         )
         val encoded = Wire.encode(welcome)
@@ -69,9 +73,11 @@ class TogetherProtocolTest {
         val decoded = Wire.decode(encoded) as? Msg.Welcome
         assertNotNull(decoded)
         assertEquals("Podium · Pixel", decoded!!.hostName)
-        assertEquals("dQw4w9WgXcQ", decoded.state.song?.id)
-        assertEquals(42_500L, decoded.state.positionMs)
-        assertTrue(decoded.state.guestsControl)
+        val state = decoded.state
+        assertNotNull(state)
+        assertEquals("dQw4w9WgXcQ", state!!.song?.id)
+        assertEquals(42_500L, state.positionMs)
+        assertTrue(state.guestsControl)
     }
 
     @Test

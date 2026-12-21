@@ -38,6 +38,7 @@ class PlaybackService : MediaLibraryService() {
 
     private lateinit var engine: PodiumPlaybackEngine
     private var session: MediaLibrarySession? = null
+    private var bitmapLoader: PodiumBitmapLoader? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
@@ -45,8 +46,10 @@ class PlaybackService : MediaLibraryService() {
         val deps = (application as PlaybackDependencies.Provider).playbackDependencies
         engine = PodiumPlaybackEngine(this, deps)
         val sessionPlayer = QueueRoutingPlayer(engine, scope)
+        val loader = PodiumBitmapLoader(this, deps.artwork)
+        bitmapLoader = loader
         val builder = MediaLibrarySession.Builder(this, sessionPlayer, SessionCallback())
-            .setBitmapLoader(CacheBitmapLoader(PodiumBitmapLoader(this, deps.artwork)))
+            .setBitmapLoader(CacheBitmapLoader(loader))
         deps.sessionActivity(this)?.let(builder::setSessionActivity)
         val built = builder.build()
         session = built
@@ -63,6 +66,8 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         scope.cancel()
+        bitmapLoader?.release()
+        bitmapLoader = null
         session?.release()
         session = null
         engine.release()

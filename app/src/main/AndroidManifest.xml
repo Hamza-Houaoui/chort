@@ -26,22 +26,31 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Bluetooth headphone control (PairFree, Win Phone mode). -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
 
     <!-- Podium's own updates (D-99): a release downloaded from GitHub, handed to Android's installer
          (which asks the listener to confirm) once it's checked to be this app, signed by the same key. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="com.metrowin.launcher.permission.PUBLISH_TILE" />
 
     <!-- Remote playback (YOUTUBE_MUSIC_ARCHITECTURE §8): Podium needs to see whether the app that
          plays online songs is installed, and to open it on a song. -->
     <queries>
         <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.metrowin.launcher" />
+        <package android:name="com.wingallery.app" />
+        <package android:name="com.the412banner.bfe" />
     </queries>
 
     <application
         android:name=".PodiumApplication"
         android:allowBackup="false"
         android:extractNativeLibs="true"
-        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -125,6 +134,12 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".clock.AlarmTriggerReceiver"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="false" />
 
         <service
             android:name=".clock.WakeIQAlarmService"

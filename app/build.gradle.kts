@@ -97,8 +97,11 @@ dependencies {
     implementation(project(":feature:library"))
     implementation(project(":feature:online"))
     implementation(project(":sources:youtubemusic"))
+    implementation(project(":sources:spotify"))
     // Custom sources (D-91): addons the listener adds for their streams.
     implementation(project(":sources:addon"))
+    // PairFree (GPL-3.0): Bluetooth headphone/earbud control for Win Phone mode.
+    implementation(project(":pairfree-android"))
     implementation(libs.kotlinx.serialization.json)
     // The online source's backup apps run YouTube's player script in a sandbox (D-98).
     implementation(libs.androidx.javascriptengine)

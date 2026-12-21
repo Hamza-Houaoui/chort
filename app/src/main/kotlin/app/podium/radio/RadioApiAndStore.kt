@@ -571,35 +571,109 @@ class RadioRepository(private val context: Context) {
 
     private fun readList(key: String): List<RadioStation> = runCatching {
         val raw = prefs.getString(key, null) ?: return emptyList()
-        val arr = JSONArray(raw)
-        buildList(arr.length()) {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                add(
-                    RadioStation(
-                        id = o.optString("id"),
-                        name = o.optString("name"),
-                        streamUrl = o.optString("streamUrl"),
-                        favicon = o.optString("favicon").takeIf { it.isNotBlank() },
-                        country = o.optString("country").takeIf { it.isNotBlank() },
-                        countryCode = o.optString("countryCode").takeIf { it.isNotBlank() },
-                        state = o.optString("state").takeIf { it.isNotBlank() },
-                        language = o.optString("language").takeIf { it.isNotBlank() },
-                        tags = o.optString("tags").takeIf { it.isNotBlank() },
-                        homepage = o.optString("homepage").takeIf { it.isNotBlank() },
-                        codec = o.optString("codec").takeIf { it.isNotBlank() },
-                        bitrate = o.optInt("bitrate", 0),
-                        votes = o.optInt("votes", 0),
-                        isCustom = o.optBoolean("isCustom", false),
-                        customWebUrl = o.optString("customWebUrl").takeIf { it.isNotBlank() },
-                        customFavicon = o.optString("customFavicon").takeIf { it.isNotBlank() },
-                    ),
-                )
-            }
-        }
+        decodeStations(JSONArray(raw), saveLocalArt = false)
     }.getOrDefault(emptyList())
 
     private fun saveList(key: String, list: List<RadioStation>) {
+        prefs.edit().putString(key, encodeStations(list, embedLocalArt = false).toString()).apply()
+    }
+
+    fun exportSyncJson(): JSONObject = JSONObject().apply {
+        put("favorites", encodeStations(_favorites.value, embedLocalArt = true))
+        put("custom", encodeStations(_custom.value, embedLocalArt = true))
+        put("overrides", encodeStations(overrides.values.toList(), embedLocalArt = true))
+    }
+
+    fun importSyncJson(obj: JSONObject): Int {
+        var changed = 0
+        val inOverrides = obj.optJSONArray("overrides")?.let { decodeStations(it, saveLocalArt = true) }.orEmpty()
+        for (s in inOverrides) {
+            if (overrides[s.id] != s) {
+                overrides[s.id] = s
+                known[s.id] = s
+                changed++
+            }
+        }
+        if (inOverrides.isNotEmpty()) saveList("overrides", overrides.values.toList())
+
+        val inCustom = obj.optJSONArray("custom")?.let { decodeStations(it, saveLocalArt = true) }.orEmpty()
+        if (inCustom.isNotEmpty()) {
+            val map = _custom.value.associateByTo(LinkedHashMap()) { it.id }
+            for (s in inCustom) {
+                val eff = applyOverride(s)
+                if (map[eff.id] != eff) {
+                    map[eff.id] = eff
+                    known[eff.id] = eff
+                    changed++
+                }
+            }
+            val next = map.values.toList()
+            _custom.value = next
+            saveList("custom", next)
+        }
+
+        val inFavs = obj.optJSONArray("favorites")?.let { decodeStations(it, saveLocalArt = true) }.orEmpty()
+        if (inFavs.isNotEmpty()) {
+            val map = _favorites.value.associateByTo(LinkedHashMap()) { it.id }
+            for (s in inFavs) {
+                val eff = applyOverride(s)
+                if (map[eff.id] != eff) {
+                    map[eff.id] = eff
+                    known[eff.id] = eff
+                    changed++
+                }
+            }
+            val next = map.values.toList()
+            _favorites.value = next
+            saveList("favorites", next)
+        }
+
+        if (changed > 0) _editVersion.value = _editVersion.value + 1
+        return changed
+    }
+
+    private fun decodeStations(arr: JSONArray, saveLocalArt: Boolean): List<RadioStation> = buildList(arr.length()) {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            var customFavicon = o.optString("customFavicon").takeIf { it.isNotBlank() }
+            if (saveLocalArt) {
+                val b64 = o.optString("customFaviconB64")
+                if (b64.isNotBlank() && id.isNotBlank()) {
+                    runCatching {
+                        val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                        val dir = java.io.File(context.filesDir, "radio_sync_art").apply { mkdirs() }
+                        val safe = id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                        val file = java.io.File(dir, "$safe.img")
+                        file.writeBytes(bytes)
+                        customFavicon = android.net.Uri.fromFile(file).toString()
+                    }
+                }
+            }
+            add(
+                RadioStation(
+                    id = id,
+                    name = o.optString("name"),
+                    streamUrl = o.optString("streamUrl"),
+                    favicon = o.optString("favicon").takeIf { it.isNotBlank() },
+                    country = o.optString("country").takeIf { it.isNotBlank() },
+                    countryCode = o.optString("countryCode").takeIf { it.isNotBlank() },
+                    state = o.optString("state").takeIf { it.isNotBlank() },
+                    language = o.optString("language").takeIf { it.isNotBlank() },
+                    tags = o.optString("tags").takeIf { it.isNotBlank() },
+                    homepage = o.optString("homepage").takeIf { it.isNotBlank() },
+                    codec = o.optString("codec").takeIf { it.isNotBlank() },
+                    bitrate = o.optInt("bitrate", 0),
+                    votes = o.optInt("votes", 0),
+                    isCustom = o.optBoolean("isCustom", false),
+                    customWebUrl = o.optString("customWebUrl").takeIf { it.isNotBlank() },
+                    customFavicon = customFavicon,
+                ),
+            )
+        }
+    }
+
+    private fun encodeStations(list: List<RadioStation>, embedLocalArt: Boolean): JSONArray {
         val arr = JSONArray()
         for (s in list) {
             arr.put(
@@ -619,11 +693,26 @@ class RadioRepository(private val context: Context) {
                     put("votes", s.votes)
                     put("isCustom", s.isCustom)
                     s.customWebUrl?.let { put("customWebUrl", it) }
-                    s.customFavicon?.let { put("customFavicon", it) }
+                    s.customFavicon?.let { fav ->
+                        put("customFavicon", fav)
+                        if (embedLocalArt && !fav.startsWith("http://", ignoreCase = true) && !fav.startsWith("https://", ignoreCase = true)) {
+                            runCatching {
+                                val bytes = if (fav.startsWith("content://")) {
+                                    context.contentResolver.openInputStream(android.net.Uri.parse(fav))?.use { it.readBytes() }
+                                } else {
+                                    val path = if (fav.startsWith("file://")) android.net.Uri.parse(fav).path else fav
+                                    path?.let { java.io.File(it).takeIf { f -> f.isFile && f.length() <= 512 * 1024 }?.readBytes() }
+                                }
+                                if (bytes != null && bytes.size <= 512 * 1024) {
+                                    put("customFaviconB64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+                                }
+                            }
+                        }
+                    }
                 },
             )
         }
-        prefs.edit().putString(key, arr.toString()).apply()
+        return arr
     }
 }
 

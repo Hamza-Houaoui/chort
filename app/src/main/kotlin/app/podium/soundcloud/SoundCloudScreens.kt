@@ -116,6 +116,7 @@ fun SoundCloudScreen(
         SoundCloudPlace.Stream -> SoundCloudTrackListScreen(
             title = "Stream",
             loadTracks = { repository.loadStream(); repository.streamTracks },
+            isLoadingFlow = repository.isLoadingStream,
             catalog = catalog,
             controller = controller,
             onOpenNowPlaying = onOpenNowPlaying,
@@ -894,9 +895,20 @@ private fun SoundCloudTrackListScreen(
     catalog: TrackCatalog,
     controller: PlaybackController,
     onOpenNowPlaying: () -> Unit,
+    isLoadingFlow: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
 ) {
     val tracksState = remember { loadTracks() }
     val tracks by tracksState.collectAsStateWithLifecycle()
+    val isLoading = isLoadingFlow?.collectAsStateWithLifecycle()?.value ?: false
+    var timedOut by remember(title) { mutableStateOf(false) }
+    LaunchedEffect(title, tracks.isEmpty()) {
+        if (tracks.isEmpty()) {
+            kotlinx.coroutines.delay(4500L)
+            timedOut = true
+        } else {
+            timedOut = false
+        }
+    }
     val insets = LocalScreenInsets.current
     val focus = rememberFocusListState("sc-track-list-$title")
     val coroutineScope = rememberCoroutineScope()
@@ -921,6 +933,7 @@ private fun SoundCloudTrackListScreen(
 
     if (tracks.isEmpty()) {
         val isAr = LocalAppStrings.current.settings == "الإعدادات"
+        val stillLoading = if (isLoadingFlow != null) isLoading else !timedOut
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -928,7 +941,12 @@ private fun SoundCloudTrackListScreen(
             contentAlignment = Alignment.Center,
         ) {
             PodiumText(
-                text = if (isAr) "جاري التحميل من ساوند كلاود..." else "Loading from SoundCloud...",
+                text = when {
+                    stillLoading && isAr -> "جاري التحميل من ساوند كلاود..."
+                    stillLoading -> "Loading from SoundCloud..."
+                    isAr -> "لا توجد مقاطع متاحة حالياً."
+                    else -> "No tracks available right now."
+                },
                 style = PodiumTheme.type.body,
                 color = PodiumTheme.colors.labelSecondary,
             )

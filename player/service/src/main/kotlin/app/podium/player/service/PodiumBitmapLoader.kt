@@ -17,6 +17,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
 
 /**
@@ -31,15 +32,44 @@ class PodiumBitmapLoader(context: Context, private val artwork: ArtworkResolver)
 
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = delegate.decodeBitmap(data)
 
+    fun release() {
+        scope.cancel()
+    }
+
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
         if (uri.scheme != ArtworkRef.SCHEME) return delegate.loadBitmap(uri)
         return scope.future {
             when (val payload = artwork.load(uri.toString(), SIZE_PX)) {
-                is ArtworkPayload.LocalFile -> BitmapFactory.decodeFile(payload.path)
-                is ArtworkPayload.Bytes -> BitmapFactory.decodeByteArray(payload.bytes, 0, payload.bytes.size)
+                is ArtworkPayload.LocalFile -> decodeFileSampled(payload.path)
+                is ArtworkPayload.Bytes -> decodeBytesSampled(payload.bytes)
                 null -> null
             } ?: throw IllegalStateException("No artwork for $uri")
         }
+    }
+
+    private fun decodeFileSampled(path: String): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeFile(path, opts)
+    }
+
+    private fun decodeBytesSampled(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
+    private fun sampleSize(width: Int, height: Int): Int {
+        if (width <= 0 || height <= 0) return 1
+        var sample = 1
+        while (width / sample > SIZE_PX || height / sample > SIZE_PX) sample *= 2
+        return sample
     }
 
     private companion object {

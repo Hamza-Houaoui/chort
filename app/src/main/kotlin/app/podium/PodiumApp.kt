@@ -334,6 +334,12 @@ sealed interface Dest {
     /** SoundCloud: direct streaming, likes, playlists, stream & charts. */
     data class SoundCloud(val place: app.podium.soundcloud.SoundCloudPlace = app.podium.soundcloud.SoundCloudPlace.Menu) : Dest
 
+    /** Spotify: YumaPlayer catalog, Home Feed, Liked Songs, Playlists & Search. */
+    data class Spotify(val place: app.podium.spotify.SpotifyPlace = app.podium.spotify.SpotifyPlace.Menu) : Dest
+
+    /** My Mix: unified Library, Home Mix & Downloads across YT Music, Spotify, SoundCloud & Local. */
+    data class MyMix(val place: app.podium.mymix.MyMixPlace = app.podium.mymix.MyMixPlace.Menu) : Dest
+
     /** YouTube: ad-blocked browser with background playback. */
     data object YouTube : Dest
 
@@ -355,6 +361,7 @@ sealed interface Dest {
     data object Insights : Dest
     data object Lifestyle : Dest
     data object Tools : Dest
+    data object EcosystemSync : Dest
     data class RenameVoiceMemo(val uri: String, val currentName: String) : Dest
 
     /** Local music metadata and lyrics editors. */
@@ -372,6 +379,7 @@ private val fixedDests = listOf(
     Dest.Insights,
     Dest.Lifestyle,
     Dest.Tools,
+    Dest.EcosystemSync,
 ).associateBy { it.toString() }
 
 private fun Dest.encode(): String = when (this) {
@@ -385,6 +393,8 @@ private fun Dest.encode(): String = when (this) {
     is Dest.Podcasts -> "Podcasts:" + app.podium.podcast.PodcastPlace.encode(place)
     is Dest.Quran -> "Quran:" + app.podium.quran.QuranPlace.encode(place)
     is Dest.SoundCloud -> "SoundCloud:" + app.podium.soundcloud.SoundCloudPlace.encode(place)
+    is Dest.Spotify -> "Spotify:" + app.podium.spotify.SpotifyPlace.encode(place)
+    is Dest.MyMix -> "MyMix:" + app.podium.mymix.MyMixPlace.encode(place)
     is Dest.YouTube -> "YouTube"
     is Dest.Gallery -> "Gallery:" + app.podium.gallery.GalleryPlace.encode(place)
     is Dest.Books -> "Books:" + app.podium.books.BookPlace.encode(place)
@@ -414,6 +424,8 @@ private fun decodeDest(text: String): Dest? = when {
     text.startsWith("Podcasts:") -> app.podium.podcast.PodcastPlace.decode(text.removePrefix("Podcasts:"))?.let(Dest::Podcasts)
     text.startsWith("Quran:") -> app.podium.quran.QuranPlace.decode(text.removePrefix("Quran:")).let(Dest::Quran)
     text.startsWith("SoundCloud:") -> app.podium.soundcloud.SoundCloudPlace.decode(text.removePrefix("SoundCloud:")).let(Dest::SoundCloud)
+    text.startsWith("Spotify:") -> app.podium.spotify.SpotifyPlace.decode(text.removePrefix("Spotify:")).let(Dest::Spotify)
+    text.startsWith("MyMix:") -> app.podium.mymix.MyMixPlace.decode(text.removePrefix("MyMix:")).let(Dest::MyMix)
     text == "YouTube" -> Dest.YouTube
     text.startsWith("Gallery:") -> app.podium.gallery.GalleryPlace.decode(text.removePrefix("Gallery:")).let(Dest::Gallery)
     text.startsWith("Books:") -> app.podium.books.BookPlace.decode(text.removePrefix("Books:")).let(Dest::Books)
@@ -496,6 +508,8 @@ private fun headerIconOf(
             strings.podcasts -> return HomeMenuIconKind.Podcasts
             strings.quran -> return HomeMenuIconKind.Quran
             strings.soundCloud, strings.stream -> return HomeMenuIconKind.SoundCloud
+            "Spotify", "Home Feed", "Liked Songs", "Search Spotify" -> return HomeMenuIconKind.Spotify
+            "My Mix", "Home Mix" -> return HomeMenuIconKind.MyMix
             strings.youTube -> return HomeMenuIconKind.YouTube
             strings.gallery -> return HomeMenuIconKind.Gallery
             strings.books -> return HomeMenuIconKind.Books
@@ -558,6 +572,8 @@ private fun headerIconOf(
         is Dest.Podcasts -> HomeMenuIconKind.Podcasts
         is Dest.Quran -> HomeMenuIconKind.Quran
         is Dest.SoundCloud -> HomeMenuIconKind.SoundCloud
+        is Dest.Spotify -> HomeMenuIconKind.Spotify
+        is Dest.MyMix -> HomeMenuIconKind.MyMix
         Dest.YouTube -> HomeMenuIconKind.YouTube
         is Dest.Gallery -> HomeMenuIconKind.Gallery
         is Dest.Books -> HomeMenuIconKind.Books
@@ -567,6 +583,7 @@ private fun headerIconOf(
         Dest.Insights -> HomeMenuIconKind.Insights
         Dest.Lifestyle -> HomeMenuIconKind.Books
         Dest.Tools -> HomeMenuIconKind.Settings
+        Dest.EcosystemSync -> HomeMenuIconKind.Settings
     }
 }
 
@@ -694,6 +711,26 @@ private fun titleOf(dest: Dest, graph: AppGraph): String {
             app.podium.soundcloud.SoundCloudPlace.Search -> strings.searchSoundCloud
             else -> p.title
         }
+        is Dest.Spotify -> when (val p = dest.place) {
+            app.podium.spotify.SpotifyPlace.Menu -> "Spotify"
+            app.podium.spotify.SpotifyPlace.HomeFeed -> "Home Feed"
+            is app.podium.spotify.SpotifyPlace.SectionItems -> p.title
+            app.podium.spotify.SpotifyPlace.LikedSongs -> "Liked Songs"
+            app.podium.spotify.SpotifyPlace.Playlists -> strings.playlists
+            is app.podium.spotify.SpotifyPlace.PlaylistDetail -> p.name
+            app.podium.spotify.SpotifyPlace.ArtistsAndReleases -> "Artists & Releases"
+            is app.podium.spotify.SpotifyPlace.AlbumDetail -> p.name
+            is app.podium.spotify.SpotifyPlace.ArtistDetail -> p.name
+            app.podium.spotify.SpotifyPlace.Search -> "Search Spotify"
+            app.podium.spotify.SpotifyPlace.WebLogin -> "Sign in to Spotify"
+            app.podium.spotify.SpotifyPlace.Account -> "Spotify Account"
+        }
+        is Dest.MyMix -> when (dest.place) {
+            app.podium.mymix.MyMixPlace.Menu -> "My Mix"
+            app.podium.mymix.MyMixPlace.Library -> "My Mix · Library"
+            app.podium.mymix.MyMixPlace.HomeMix -> "My Mix · Home Mix"
+            app.podium.mymix.MyMixPlace.Downloads -> "My Mix · Downloads"
+        }
         is Dest.YouTube -> "YouTube"
         is Dest.Gallery -> when (dest.place) {
             app.podium.gallery.GalleryPlace.Menu -> strings.gallery
@@ -733,6 +770,7 @@ private fun titleOf(dest: Dest, graph: AppGraph): String {
         Dest.Insights -> strings.insights
         Dest.Lifestyle -> strings.lifestyle
         Dest.Tools -> strings.tools
+        Dest.EcosystemSync -> "Ecosystem Sync"
         is Dest.RenameVoiceMemo -> strings.rename
         is Dest.EditLocalSong -> strings.editSong
         is Dest.EditLocalAlbum -> strings.editAlbum
@@ -762,6 +800,23 @@ fun PodiumApp(graph: AppGraph, onSourceAction: (CapabilityAction) -> Unit, onTur
         ) {
         val controller = graph.playbackController
         val snapshot by controller.snapshot.collectAsStateWithLifecycle()
+        val ecoContext = androidx.compose.ui.platform.LocalContext.current
+        val ecoFavs by graph.localFavorites.favorites.collectAsStateWithLifecycle()
+        val ecoPlaylists by graph.playlists.playlists.collectAsStateWithLifecycle()
+        val ecoRadioFavs by graph.radioRepository.favorites.collectAsStateWithLifecycle()
+        LaunchedEffect(ecoFavs.size, ecoPlaylists?.size, ecoRadioFavs.size) {
+            val favIds = ecoFavs.map { it.value }
+            val playlistNames = ecoPlaylists.orEmpty().map { it.name }
+            val count = ecoFavs.size + ecoRadioFavs.size
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val json = org.json.JSONObject().apply {
+                    put("favorites", org.json.JSONArray(favIds))
+                    put("playlists", org.json.JSONArray(playlistNames))
+                    put("radio", graph.radioRepository.exportSyncJson())
+                }.toString()
+                app.podium.ecosystem.EcosystemClient.reportStatus(ecoContext, count, json)
+            }
+        }
         val power by graph.power.collectAsStateWithLifecycle()
         // Where the music is heard (D-52). A route switched in the system's output picker sends no
         // event, so it's looked at again every few seconds while Podium is in front.
@@ -1095,6 +1150,8 @@ fun PodiumApp(graph: AppGraph, onSourceAction: (CapabilityAction) -> Unit, onTur
           app.podium.books.BookFullscreenOverlay(graph.bookRepository)
           app.podium.winamp.WinampFullScreenOverlay(graph, controller)
           app.podium.foldman.FoldmanFullScreenOverlay(graph, controller)
+          app.podium.terminal.TerminalFullScreenOverlay(graph, controller)
+          app.podium.winphone.WinPhoneFullScreenOverlay(graph, controller)
           app.podium.clock.WakeIQRingingOverlay(graph, controller)
          }
          }
@@ -1236,6 +1293,7 @@ private fun ScreenOs(
                             appStrings.music -> listOf(appStrings.downloads, appStrings.coverFlow, appStrings.albums, appStrings.artists, appStrings.songs, appStrings.favorites)
                             appStrings.online -> listOf(appStrings.search, appStrings.coverFlow, appStrings.home, appStrings.library, appStrings.downloads, appStrings.radio)
                             appStrings.soundCloud -> listOf(appStrings.stream, appStrings.likes, appStrings.playlists, appStrings.topCharts, appStrings.searchSoundCloud)
+                            "Spotify" -> listOf("Home Feed", "Liked Songs", appStrings.playlists, "Artists & Releases", "Search Spotify")
                             appStrings.radio -> listOf(appStrings.coverFlow, appStrings.favorites, "Tunisia", "Top World", "News", "Music")
                             appStrings.lifestyle -> listOf(appStrings.podcasts, appStrings.quran, appStrings.books)
                             appStrings.tools -> listOf(appStrings.gallery, appStrings.clock, appStrings.voiceMemos, appStrings.listenTogether)
@@ -1452,6 +1510,7 @@ private fun ScreenOs(
                         val iconKind = headerIconOf(top, focusedKey, focusedLabel, strings)
                         val ytPhoto by graph.youtubeMusic.accountPhotoUrl.collectAsStateWithLifecycle()
                         val scUser by graph.soundcloudRepository.currentUser.collectAsStateWithLifecycle()
+                        val spUser by graph.spotifyRepository.user.collectAsStateWithLifecycle()
                         val savedApp by graph.deviceSettings.appearance.collectAsStateWithLifecycle()
                         val previewApp by graph.deviceSettings.preview.collectAsStateWithLifecycle()
                         val npStyle by graph.deviceSettings.nowPlayingStyle.collectAsStateWithLifecycle()
@@ -1462,6 +1521,7 @@ private fun ScreenOs(
                         val avatarUri = when {
                             iconKind == HomeMenuIconKind.YtMusic || top is Dest.Online -> ytPhoto
                             iconKind == HomeMenuIconKind.SoundCloud || top is Dest.SoundCloud -> scUser?.avatarUrl
+                            iconKind == HomeMenuIconKind.Spotify || top is Dest.Spotify -> spUser?.avatarUrl
                             else -> null
                         }
                         val robotActiveAtTop = snapshot.isActive && top != Dest.NowPlaying
@@ -1480,7 +1540,11 @@ private fun ScreenOs(
                                 app.podium.core.designsystem.artwork.ArtworkImage(
                                     uri = avatarUri,
                                     size = 24.dp,
-                                    fallbackText = if (iconKind == HomeMenuIconKind.SoundCloud) scUser?.username.orEmpty() else "YT",
+                                    fallbackText = when (iconKind) {
+                                        HomeMenuIconKind.SoundCloud -> scUser?.username.orEmpty()
+                                        HomeMenuIconKind.Spotify -> spUser?.displayName.orEmpty()
+                                        else -> "YT"
+                                    },
                                     round = true,
                                     modifier = iconModifier,
                                 )
@@ -1667,6 +1731,8 @@ private fun Dest.atmosphereLevel(): Float = when (this) {
     Dest.NowPlaying -> 1f
     Dest.Lyrics, is Dest.RadioWeb -> 0f
     is Dest.SoundCloud -> if (place is app.podium.soundcloud.SoundCloudPlace.WebLogin) 0f else 0.4f
+    is Dest.Spotify -> if (place is app.podium.spotify.SpotifyPlace.WebLogin) 0f else 0.4f
+    is Dest.MyMix -> 0.4f
     is Dest.YouTube -> 0.4f
     is Dest.Gallery -> 0.4f
     is Dest.Books -> 0.4f
@@ -1688,7 +1754,9 @@ private fun Dest.showsMiniPlayer() = this in MiniPlayerScreens || this is Dest.A
     (this is Dest.Radio && place !is app.podium.radio.RadioPlace.Search && place !is app.podium.radio.RadioPlace.AddCustom && place !is app.podium.radio.RadioPlace.EditStation && place !is app.podium.radio.RadioPlace.CoverFlow) ||
     (this is Dest.Podcasts && place !is app.podium.podcast.PodcastPlace.Search && place !is app.podium.podcast.PodcastPlace.AddRss && place !is app.podium.podcast.PodcastPlace.Settings) ||
     (this is Dest.Quran && place !is app.podium.quran.QuranPlace.Search && place !is app.podium.quran.QuranPlace.Mosshaf) ||
-    (this is Dest.SoundCloud && place !is app.podium.soundcloud.SoundCloudPlace.Search && place !is app.podium.soundcloud.SoundCloudPlace.WebLogin)
+    (this is Dest.SoundCloud && place !is app.podium.soundcloud.SoundCloudPlace.Search && place !is app.podium.soundcloud.SoundCloudPlace.WebLogin) ||
+    (this is Dest.Spotify && place !is app.podium.spotify.SpotifyPlace.Search && place !is app.podium.spotify.SpotifyPlace.WebLogin) ||
+    this is Dest.MyMix
 
 @Composable
 private fun ScreenContent(
@@ -1742,6 +1810,8 @@ private fun ScreenContent(
                 onPodcasts = { navigator.push(Dest.Podcasts(app.podium.podcast.PodcastPlace.Menu)) },
                 onQuran = { navigator.push(Dest.Quran(app.podium.quran.QuranPlace.Menu)) },
                 onSoundCloud = { navigator.push(Dest.SoundCloud(app.podium.soundcloud.SoundCloudPlace.Menu)) },
+                onSpotify = { navigator.push(Dest.Spotify(app.podium.spotify.SpotifyPlace.Menu)) },
+                onMyMix = { navigator.push(Dest.MyMix(app.podium.mymix.MyMixPlace.Menu)) },
                 onYouTube = { navigator.push(Dest.YouTube) },
                 onGallery = { navigator.push(Dest.Gallery(app.podium.gallery.GalleryPlace.Menu)) },
                 onBooks = { navigator.push(Dest.Books(app.podium.books.BookPlace.Menu)) },
@@ -2092,6 +2162,22 @@ private fun ScreenContent(
             onBack = { navigator.pop() },
             onOpenNowPlaying = navigator::showNowPlaying,
         )
+        is Dest.Spotify -> app.podium.spotify.SpotifyScreen(
+            place = screen.place,
+            repository = graph.spotifyRepository,
+            catalog = graph.catalog,
+            controller = controller,
+            navigate = { navigator.push(Dest.Spotify(it)) },
+            onBack = { navigator.pop() },
+            onOpenNowPlaying = navigator::showNowPlaying,
+        )
+        is Dest.MyMix -> app.podium.mymix.MyMixScreen(
+            place = screen.place,
+            graph = graph,
+            controller = controller,
+            navigate = { navigator.push(Dest.MyMix(it)) },
+            openNowPlaying = navigator::showNowPlaying,
+        )
         Dest.YouTube -> app.podium.youtube.YouTubeBrowserScreen()
         is Dest.Gallery -> app.podium.gallery.GalleryScreen(
             place = screen.place,
@@ -2132,6 +2218,7 @@ private fun ScreenContent(
             onBooks = { navigator.push(Dest.Books(app.podium.books.BookPlace.Menu)) },
         )
         Dest.Tools -> {
+            val ecoState by app.podium.ecosystem.EcosystemClient.stateFlow.collectAsStateWithLifecycle()
             val togetherState by graph.together.state.collectAsStateWithLifecycle()
             val togetherValue = when (val ts = togetherState) {
                 is app.podium.together.TogetherState.Hosting -> "Code ${ts.code}"
@@ -2145,8 +2232,11 @@ private fun ScreenContent(
                 onVoiceMemos = { navigator.push(Dest.VoiceMemos) },
                 onListenTogether = { navigator.push(Dest.ListenTogether) },
                 listenTogetherValue = togetherValue,
+                onEcosystemSync = { navigator.push(Dest.EcosystemSync) },
+                ecosystemSyncValue = "${ecoState.peers.count { it.online }} online",
             )
         }
+        Dest.EcosystemSync -> app.podium.ecosystem.RemoteMusicScreen(graph = graph)
         is Dest.RenameVoiceMemo -> app.podium.voicememo.RenameVoiceMemoScreen(
             uri = android.net.Uri.parse(screen.uri),
             currentName = screen.currentName,
